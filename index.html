@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>MIDNIGHT PASS</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1a0f24; font-family: "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; overscroll-behavior: none; }
+  .panel { touch-action: pan-y; }
+  canvas { display: block; }
+  .hud { position: fixed; pointer-events: none; text-shadow: 0 2px 8px rgba(0,0,0,.6); font-style: italic; font-weight: 800; }
+  #pos { top: 20px; left: 28px; font-size: 54px; line-height: 1; }
+  #pos small { font-size: 22px; opacity: .8; }
+  #time { top: 82px; left: 30px; font-size: 20px; opacity: .9; font-variant-numeric: tabular-nums; }
+  #speed { bottom: 24px; right: 34px; font-size: 72px; text-align: right; line-height: 1; font-variant-numeric: tabular-nums; }
+  #speed small { display: block; font-size: 18px; opacity: .8; letter-spacing: 3px; }
+  #slip { bottom: 120px; right: 36px; font-size: 18px; color: #7ef0ff; letter-spacing: 3px; opacity: 0; transition: opacity .2s; }
+  #progress { top: 30px; left: 50%; transform: translateX(-50%); width: min(560px, 60vw); height: 8px; background: rgba(255,255,255,.18); border-radius: 4px; }
+  #progress .dot { position: absolute; top: -5px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #fff; transform: translateX(-50%); }
+  #progress .flag { position: absolute; right: -14px; top: -7px; font-size: 18px; font-style: normal; }
+  #legend { top: 46px; left: 50%; transform: translateX(-50%); font-size: 13px; opacity: .85; white-space: nowrap; }
+  #legend span { margin: 0 8px; }
+  #rear { top: 70px; left: 50%; transform: translateX(-50%); font-size: 16px; letter-spacing: 4px; opacity: 0; }
+  #countdown { top: 32%; left: 50%; transform: translate(-50%,-50%); font-size: 150px; color: #ffcf6e; }
+  .panel { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; padding: 16px 0; background: radial-gradient(ellipse at center, rgba(40,10,50,.55), rgba(10,4,18,.88)); z-index: 10; text-align: center; }
+  .panel h1 { font-size: clamp(44px, 9vw, 96px); font-style: italic; letter-spacing: 6px; background: linear-gradient(180deg, #ffd27a, #ff6a5a 55%, #b44cc8); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .panel p { opacity: .85; margin: 10px 0; line-height: 1.6; }
+  .panel button { margin-top: 26px; padding: 14px 46px; font-size: 22px; font-weight: 800; font-style: italic; letter-spacing: 3px; color: #1a0f24; background: linear-gradient(90deg, #ffb35a, #ff5f7a); border: 0; border-radius: 6px; cursor: pointer; }
+  .panel button:hover { filter: brightness(1.15); }
+  .panel button.alt { margin-top: 12px; background: #3a2a48; color: #fff; font-size: 18px; padding: 11px 36px; }
+  .pick { margin: 18px 0 0 !important; font-weight: 800; font-style: italic; letter-spacing: 3px; text-transform: uppercase; font-size: 14px; color: #ffcf6e; }
+  .skins { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 10px; padding: 0 16px; }
+  .panel .skinBtn { margin: 0; padding: 6px 6px 8px; width: 140px; background: rgba(255,255,255,.08); border: 2px solid rgba(255,255,255,.15); border-radius: 12px; color: #fff; font-size: 14px; font-style: italic; letter-spacing: 1px; transition: transform .35s cubic-bezier(.34,1.8,.64,1), background .2s, border-color .2s, box-shadow .2s; }
+  .skinBtn canvas { display: block; width: 126px; height: 87px; margin: 0 auto 2px; }
+  .panel .skinBtn:hover { transform: translateY(-6px) scale(1.12); background: rgba(255,255,255,.16); box-shadow: 0 10px 28px rgba(255,140,90,.35); filter: none; }
+  .panel .skinBtn.sel { border-color: #ffcf6e; background: rgba(255,207,110,.18); }
+  .skinBtn.pop { animation: pop .45s cubic-bezier(.34,1.8,.64,1); }
+  @keyframes pop { 0% { transform: scale(1); } 40% { transform: translateY(-8px) scale(1.22); } 100% { transform: translateY(-6px) scale(1.12); } }
+  .tracks { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; margin-top: 18px; padding: 0 16px; }
+  .panel .trackBtn { margin: 0; width: 250px; padding: 22px 16px; font-size: 21px; color: #fff; background: linear-gradient(135deg, var(--a), var(--b)); text-shadow: 0 2px 6px rgba(0,0,0,.45); }
+  .trackBtn small { display: block; margin-top: 8px; font-size: 13px; font-weight: 600; letter-spacing: 1px; opacity: .95; }
+  table { margin-top: 18px; border-collapse: collapse; font-size: 22px; }
+  td { padding: 8px 22px; text-align: left; }
+  tr.me { color: #ffcf6e; font-weight: 800; }
+  .hidden { display: none !important; }
+  #nitro { bottom: 110px; right: 36px; font-size: 14px; letter-spacing: 2px; }
+  #nitro b i { display: inline-block; width: 12px; height: 20px; margin-left: 4px; border-radius: 3px; border: 2px solid #2ef2ff; vertical-align: -5px; }
+  #nitro b i.on { background: #2ef2ff; box-shadow: 0 0 10px #2ef2ff; }
+  #nitro.firing { color: #2ef2ff; }
+  #msg { top: 24%; left: 50%; transform: translate(-50%, -50%); font-size: 46px; color: #fff; opacity: 0; letter-spacing: 3px; }
+  #msg.show { animation: msg 1.1s ease-out; }
+  @keyframes msg { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); } 70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -60%) scale(1); } }
+  .bubble { position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none; opacity: 0; transition: opacity .2s; background: #fff; color: #1a0f24; font: 800 italic 15px system-ui, sans-serif; padding: 6px 12px; border-radius: 12px; border: 3px solid var(--c); white-space: nowrap; }
+  .bubble::after { content: ''; position: absolute; left: 50%; bottom: -10px; margin-left: -8px; border: 8px solid transparent; border-top-color: var(--c); border-bottom: 0; }
+  #resExtra .quotes { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+  #resExtra .q { background: #fff; color: #1a0f24; border: 3px solid var(--c); border-radius: 12px; padding: 4px 12px; font-size: 14px; font-weight: 700; font-style: italic; }
+  .tabove { position: absolute; left: 0; right: 0; bottom: calc(100% + 12px); display: flex; justify-content: space-between; }
+  #touch button.nitro { background: rgba(46,242,255,.3); border-color: #2ef2ff; }
+  @media (max-width: 900px), (max-height: 520px) { #nitro { bottom: 70px; right: 24px; font-size: 11px; } #msg { font-size: 30px; } }
+  body.touch #nitro { bottom: auto; top: 128px; right: max(18px, env(safe-area-inset-right)); }
+  #delta { top: 108px; left: 30px; font-size: 16px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 900px), (max-height: 520px) { #delta { top: 66px; left: 18px; font-size: 12px; } }
+  #delta.ahead { color: #6dff9c; } #delta.behind { color: #ff7a7a; }
+  .medal { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin: 0 6px -2px 0; border: 2px solid rgba(255,255,255,.8); }
+  .medal.gold { background: radial-gradient(circle at 35% 35%, #fff3b0, #f2b630 60%, #a8740c); }
+  .medal.silver { background: radial-gradient(circle at 35% 35%, #ffffff, #c4ccd8 60%, #7d8696); }
+  .medal.bronze { background: radial-gradient(circle at 35% 35%, #ffd8b0, #c97a3a 60%, #7a4416); }
+  .medal.none { background: rgba(255,255,255,.15); }
+  .trackBtn .best { display: block; margin-top: 10px; font-size: 13px; font-weight: 700; font-style: normal; letter-spacing: .5px; background: rgba(0,0,0,.25); border-radius: 6px; padding: 4px 6px; }
+  #resExtra { margin-top: 8px; font-size: 17px; line-height: 1.7; }
+  #resExtra .earned { font-size: 22px; font-weight: 800; font-style: italic; }
+  #resExtra .newbest { color: #6dff9c; font-weight: 800; }
+  #resExtra .targets { opacity: .85; font-size: 14px; }
+  #resExtra .unlock { margin-top: 8px; padding: 8px 16px; border-radius: 8px; background: linear-gradient(90deg, #ffb35a, #ff5f7a); color: #1a0f24; font-weight: 800; font-style: italic; animation: pop .5s cubic-bezier(.34,1.8,.64,1); }
+  .skinBtn { position: relative; }
+  .skinBtn .lock { display: block; font-style: normal; font-size: 10px; letter-spacing: 0; opacity: .9; }
+  .panel .skinBtn.locked canvas { filter: grayscale(1) brightness(.45); }
+  .panel .skinBtn.locked { border-style: dashed; }
+  .skinBtn.shake { animation: shake .4s; }
+  @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+  /* ---- touch controls (phones / tablets only) */
+  #touch { display: none; }
+  .touch-hint, .rotate-hint { display: none; }
+  body.touch.playing #touch { display: block; }
+  body.touch .keys-hint { display: none; }
+  body.touch .touch-hint { display: block; }
+  .tgroup { position: fixed; z-index: 5; display: flex; gap: 14px; align-items: flex-end; }
+  .tleft { left: max(18px, env(safe-area-inset-left)); bottom: max(18px, env(safe-area-inset-bottom)); }
+  .tright { right: max(18px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); }
+  .ttop { right: max(14px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); gap: 8px; }
+  #touch button { width: 84px; height: 84px; border-radius: 50%; border: 2px solid rgba(255,255,255,.45); background: rgba(20,10,30,.38); color: #fff; font: 800 italic 28px system-ui, sans-serif; backdrop-filter: blur(3px); touch-action: none; }
+  #touch button.pedal { width: 82px; height: 112px; border-radius: 18px; font-size: 16px; letter-spacing: 1px; }
+  #touch button.gas { background: rgba(60,200,120,.35); }
+  #touch button.brake { background: rgba(230,60,80,.35); }
+  #touch button.small { width: 68px; height: 68px; font-size: 13px; } /* drift + nitro sit above the pedals */
+  @media (max-width: 520px) {
+    .tgroup { gap: 10px; }
+    body.touch #touch button { width: 64px; height: 64px; font-size: 22px; }
+    body.touch #touch button.pedal { width: 62px; height: 90px; font-size: 13px; }
+    body.touch #touch button.small { width: 56px; height: 56px; font-size: 11px; }
+    body.touch #touch button.mini { width: 46px; height: 34px; font-size: 11px; }
+  }
+  #touch button.mini { width: 52px; height: 40px; border-radius: 10px; font-size: 12px; }
+  #touch button.on { background: rgba(255,207,110,.6); border-color: #ffcf6e; transform: scale(.94); }
+  /* ---- smaller screens */
+  @media (max-width: 900px), (max-height: 520px) {
+    #pos { top: 10px; left: 16px; font-size: 34px; } #pos small { font-size: 15px; }
+    #time { top: 48px; left: 18px; font-size: 14px; }
+    #progress { top: 18px; width: 38vw; height: 6px; } #progress .dot { width: 13px; height: 13px; top: -4px; }
+    #legend { top: 30px; font-size: 10px; } #legend span { margin: 0 4px; }
+    #rear { top: 46px; font-size: 12px; }
+    #countdown { font-size: 90px; }
+    #speed { font-size: 46px; bottom: 16px; right: 24px; } #speed small { font-size: 12px; }
+    #slip { bottom: 76px; right: 26px; font-size: 13px; }
+    .panel h1 { font-size: clamp(30px, 8vw, 56px); letter-spacing: 3px; }
+    .panel p { font-size: 13px; margin: 6px 12px; }
+    .panel .skinBtn { width: 104px; padding: 4px 4px 6px; font-size: 12px; }
+    .skinBtn canvas { width: 94px; height: 65px; }
+    .panel .trackBtn { width: 190px; padding: 14px 10px; font-size: 16px; }
+    .panel button { padding: 11px 30px; font-size: 18px; margin-top: 14px; }
+    table { font-size: 16px; } td { padding: 5px 12px; }
+  }
+  body.touch #speed { bottom: auto; top: 58px; right: max(16px, env(safe-area-inset-right)); font-size: 34px; }
+  body.touch #slip { bottom: auto; top: 104px; right: max(18px, env(safe-area-inset-right)); }
+  @media (orientation: portrait) { body.touch .rotate-hint { display: block; color: #ffcf6e; font-weight: 700; } }
+  @media (max-height: 520px) { body.touch #touch button { width: 70px; height: 70px; } body.touch #touch button.pedal { width: 70px; height: 96px; } body.touch #touch button.small { width: 58px; height: 58px; } body.touch #touch button.mini { width: 48px; height: 36px; } }
+</style>
+</head>
+<body>
+  <div id="pos" class="hud">-<small> / 3</small></div>
+  <div id="time" class="hud">0:00.00</div>
+  <div id="delta" class="hud"></div>
+  <div id="nitro" class="hud"></div>
+  <div id="msg" class="hud"></div>
+  <div id="progress" class="hud"><span class="flag">🏁</span></div>
+  <div id="legend" class="hud"></div>
+  <div id="speed" class="hud">0<small>KM/H</small></div>
+  <div id="slip" class="hud">SLIPSTREAM</div>
+  <div id="countdown" class="hud"></div>
+  <div id="rear" class="hud">REAR VIEW</div>
+
+  <div id="touch">
+    <div class="tgroup tleft">
+      <button data-k="left" aria-label="Steer left">◀</button>
+      <button data-k="right" aria-label="Steer right">▶</button>
+    </div>
+    <div class="tgroup tright">
+      <div class="tabove"><button data-k="hb" class="small" aria-label="Drift">DRIFT</button><button data-k="nitro" class="small nitro" aria-label="Nitro">NITRO</button></div>
+      <button data-k="down" class="pedal brake" aria-label="Brake">BRAKE</button>
+      <button data-k="up" class="pedal gas" aria-label="Accelerate">GAS</button>
+    </div>
+    <div class="tgroup ttop">
+      <button data-k="rear" class="mini" aria-label="Look behind">REAR</button>
+      <button data-k="cam" class="mini" aria-label="Switch camera">CAM</button>
+      <button data-k="pause" class="mini" aria-label="Pause">II</button>
+    </div>
+  </div>
+
+  <div id="menu" class="panel">
+    <h1>MIDNIGHT PASS</h1>
+    <p>Race two rivals to the finish.</p>
+    <p class="keys-hint"><b>W / ↑</b> accelerate &nbsp; <b>S / ↓</b> brake &nbsp; <b>A D / ← →</b> steer &nbsp; <b>SPACE</b> handbrake / drift<br/>
+    <b>Q</b> toggle 3rd person &nbsp; hold <b>SHIFT</b> look behind &nbsp; <b>P</b> pause &nbsp; <b>N</b> nitro &nbsp; <b>M</b> music<br/>
+    Tuck in behind a rival to catch their slipstream.</p>
+    <p class="touch-hint">Use the on-screen buttons to steer, accelerate, brake and drift.<br/>Tuck in behind a rival to catch their slipstream.</p>
+    <p class="rotate-hint">Turn your phone sideways for the best view ↻</p>
+    <p class="pick">Choose your car</p>
+    <div id="skins" class="skins"></div>
+    <p class="pick">Choose your track</p>
+    <div class="tracks">
+      <button class="trackBtn" data-map="mountain" style="--a:#ff8a5a;--b:#b44cc8">MOUNTAIN HIGH<small>Sunset descent through the pines</small></button>
+      <button class="trackBtn" data-map="beach" style="--a:#ffd56a;--b:#2fb4d8">PIRATE'S PASS<small>Coastal run past the pirate bay</small></button>
+      <button class="trackBtn" data-map="city" style="--a:#2ef2ff;--b:#ff3cc8">MIDNIGHT DRIFTERS<small>Neon streets after dark</small></button>
+    </div>
+  </div>
+
+  <div id="pause" class="panel hidden">
+    <h1>PAUSED</h1>
+    <p class="keys-hint"><b>W / ↑</b> accelerate &nbsp; <b>S / ↓</b> brake &nbsp; <b>A D / ← →</b> steer &nbsp; <b>SPACE</b> handbrake<br/>
+    <b>Q</b> toggle 3rd person &nbsp; hold <b>SHIFT</b> look behind &nbsp; <b>P</b> resume &nbsp; <b>N</b> nitro &nbsp; <b>M</b> music</p>
+    <button id="resumeBtn">RESUME</button>
+    <button id="pauseRestartBtn" class="alt">RESTART RACE</button>
+    <button id="pauseMenuBtn" class="alt">CHANGE TRACK</button>
+    <button id="musicBtn" class="alt">MUSIC: ON</button>
+  </div>
+
+  <div id="results" class="panel hidden">
+    <h1 id="resTitle">FINISHED</h1>
+    <div id="resExtra"></div>
+    <table id="resTable"></table>
+    <button id="restartBtn">RACE AGAIN</button>
+    <button id="resultsMenuBtn" class="alt">CHANGE TRACK</button>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
