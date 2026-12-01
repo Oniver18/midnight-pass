@@ -132,11 +132,12 @@ export class Player {
     this.impact = 0; this.scrape = 0; this.landHit = 0; this.crashed = false;
     if (frozen) { this.place(); return; }
     const v = this.speed, av = Math.abs(v);
-    const top = 62 * (1 + 0.05 * slipBonus) // slipstream: +5% top speed
-      * (this.offroad ? 0.6 : 1) * (1 + 0.2 * boost); // nitro: +20% top speed
+    const S = this.stats || { top: 62, accel: 1, handling: 1, grip: 1, boost: 1 }; // per-car stats
+    const top = S.top * (1 + 0.05 * slipBonus) // slipstream: +5% top speed
+      * (this.offroad ? 0.6 : 1) * (1 + 0.2 * S.boost * boost); // nitro: +20% top speed (scaled per car)
     if (inp.coast) this.speed = Math.max(0, this.speed - 5 * dt);
-    else if (inp.up && v >= 0 && !this.air) { if (v < top) this.speed += (17 * (1 - v / top) + 2.5 + slipBonus * 6 + boost * 14) * dt; }
-    else if (boost && !this.air) this.speed += boost * 14 * dt;
+    else if (inp.up && v >= 0 && !this.air) { if (v < top) this.speed += ((17 * (1 - v / top) + 2.5) * S.accel + slipBonus * 6 + boost * 14 * S.boost) * dt; }
+    else if (boost && !this.air) this.speed += boost * 14 * S.boost * dt;
     else this.speed -= Math.sign(v) * Math.min(av, 2.5 * dt);
     if (inp.down) {
       if (v > 0.5) this.speed -= 30 * dt;
@@ -146,12 +147,12 @@ export class Player {
     if (inp.hb) this.speed -= this.speed * 0.3 * dt;
     if (this.offroad) this.speed -= this.speed * 0.5 * dt;
 
-    let yaw = this.steer * 2.4 * Math.min(1, av / 8) / (1 + av / 30);
+    let yaw = this.steer * 2.4 * S.handling * Math.min(1, av / 8) / (1 + av / 30);
     if (v < 0) yaw = -yaw;
     if (inp.hb) yaw *= 1.7;
     if (this.air) yaw *= 0.25; // little steering in mid-air
     this.heading += yaw * dt;
-    const grip = inp.hb ? 1.3 : this.offroad ? 3.5 : 6.5;
+    const grip = (inp.hb ? 1.3 : this.offroad ? 3.5 : 6.5) * S.grip;
     let diff = wrap(this.heading - this.velAngle);
     this.velAngle += diff * (1 - Math.exp(-grip * dt));
     diff = wrap(this.heading - this.velAngle);
@@ -169,7 +170,7 @@ export class Player {
     const pr = t.project(this.x, this.z, this.idx);
     this.idx = pr.i; this.s = pr.s; this.lat = pr.lat;
     const zone = t.shortcutAt(this.s, this.lat);
-    const onPath = zone && t.nearShortcut(this.x, this.z, 5.5);
+    const onPath = zone && t.pathInfo(zone, this.x, this.z).d < zone.w + 0.5;
     this.offroad = Math.abs(this.lat) > HW + 0.2 && !onPath;
     const lim = RAIL - 1.0;
     if (!zone && this.wasOut && Math.abs(this.lat) > lim) { // ran off the end of a shortcut area into the barrier
@@ -177,9 +178,9 @@ export class Player {
       this.impact = Math.abs(this.speed) * 0.5; this.speed *= 0.4;
       const back = t.project(this.x, this.z, this.idx);
       this.idx = back.i; this.s = back.s; this.lat = back.lat;
-    } else if (zone && Math.abs(this.lat) > lim && t.pathInfo(zone, this.x, this.z).d < (zone.jump?.gap ? 7 : 16)) {
+    } else if (zone && Math.abs(this.lat) > lim && t.pathInfo(zone, this.x, this.z).d < zone.edge + 2.5) {
       const pi = t.pathInfo(zone, this.x, this.z);
-      const edge = zone.jump?.gap ? 4.3 : 14; // bridge rails, or loose sand either side of the path
+      const edge = zone.edge; // bridge rails / alley walls, or loose ground either side of the path
       if (pi.d > edge) {
         this.x = pi.nx + (this.x - pi.nx) * edge / pi.d; this.z = pi.nz + (this.z - pi.nz) * edge / pi.d; this.speed *= 0.97;
         const pr3 = t.project(this.x, this.z, this.idx); this.idx = pr3.i; this.s = pr3.s; this.lat = pr3.lat;
@@ -202,7 +203,7 @@ export class Player {
     }
     if (zone && zone.jump && !zone.jump.gap) { // ploughed into the wrecked bus instead of jumping it
       const pi = t.pathInfo(zone, this.x, this.z), j = zone.jump;
-      if (pi.d < 5.5 && pi.along > j.o0 && pi.along < j.o1 && this.y < pi.base + j.top) {
+      if (pi.d < zone.w + 0.5 && pi.along > j.o0 && pi.along < j.o1 && this.y < pi.base + j.top) {
         this.crashed = true; this.impact = Math.abs(this.speed);
         const back = Math.max(0.5, pi.along - j.o0 + 1.5), dir = this.velAngle;
         this.x -= Math.sin(dir) * back; this.z -= Math.cos(dir) * back;
@@ -229,11 +230,11 @@ export class Player {
       else { this.vy = Math.min((g - this.y) / dt, 30); this.y = g; }
     }
     if (this.air && dt > 0) {
-      this.vy -= 22 * dt; this.y += this.vy * dt;
+      this.vy -= (this.track.gravity || 22) * dt; this.y += this.vy * dt;
       if (this.y <= g) { this.landHit = -this.vy; this.y = g; this.air = false; this.vy = 0; }
     }
     const zc = dt > 0 && this.track.shortcutAt(this.s, this.lat);
-    if (zc && zc.jump?.gap) { const pi = this.track.pathInfo(zc, this.x, this.z); if (pi.d < 5.5 && this.y < pi.base - 5) this.fell = zc; } // dropped through the broken bridge
+    if (zc && zc.jump?.gap) { const pi = this.track.pathInfo(zc, this.x, this.z); if (pi.d < zc.w + 0.5 && this.y < pi.base - 5) this.fell = zc; } // dropped through the broken bridge
     this.group.position.set(this.x, this.y, this.z);
     this.group.rotation.y = this.heading;
     this.group.rotation.x = this.air ? THREE.MathUtils.clamp(-this.vy * 0.03, -0.35, 0.35) : this.track.pitchAt(this.s);

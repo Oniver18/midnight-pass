@@ -138,21 +138,22 @@ export function initMenu(api) {
     renderGarage();
   });
   function renderGarage(swap) {
-    const s = api.skins[gIdx], lock = api.lockLabel(s.id), selected = api.getSkin() === s.id, st = api.carStats;
+    const s = api.skins[gIdx], lock = api.lockLabel(s.id), selected = api.getSkin() === s.id, st = api.carStats(s.id);
     const name = $('garName');
     name.textContent = s.name;
     if (swap) { name.classList.remove('swap'); void name.offsetWidth; name.classList.add('swap'); }
     $('garTag').textContent = TAGS[s.id] || '';
     $('garCount').textContent = `${String(gIdx + 1).padStart(2, '0')} / ${String(api.skins.length).padStart(2, '0')}`;
     $('garDots').innerHTML = api.skins.map((_, i) => `<i class="${i === gIdx ? 'on' : ''}"></i>`).join('');
-    $('garStats').innerHTML = [
-      ['Top speed', `${st.top} km/h`, st.top / 300], ['0-100 km/h', `${st.zeroTo100.toFixed(1)} s`, 1 - st.zeroTo100 / 8],
-      ['Nitro', `${st.nitroTop} km/h`, st.nitroTop / 300], ['Handling', 'Arcade', 0.78],
-    ].map(([l, v]) => `<div class="stat"><span class="lbl">${l}</span><span class="bar"><i></i></span><b>${v}</b></div>`).join('') +
-      '<div class="note">Every car shares one tuned chassis. Pick your style.</div>';
+    const rate = (x) => (x * 7.5).toFixed(1);
+    const rows = [
+      ['Top speed', `${st.top} km/h`, (st.top - 190) / 60], ['0-100 km/h', `${st.zeroTo100.toFixed(1)} s`, 1 - (st.zeroTo100 - 1.2) / 1.4],
+      ['Handling', rate(st.handling), (st.handling - 0.75) / 0.55], ['Grip', rate(st.grip), (st.grip - 0.7) / 0.6], ['Nitro', `${st.nitroTop} km/h`, (st.nitroTop - 240) / 80],
+    ];
+    $('garStats').innerHTML = rows.map(([l, v]) => `<div class="stat"><span class="lbl">${l}</span><span class="bar"><i></i></span><b>${v}</b></div>`).join('') +
+      '<div class="note">Every car handles differently. Complete quests to unlock more.</div>';
     requestAnimationFrame(() => { // animate bars in from zero
-      const vals = [st.top / 300, 1 - st.zeroTo100 / 8, st.nitroTop / 300, 0.78];
-      $('garStats').querySelectorAll('.bar i').forEach((el, i) => { el.style.width = `${Math.round(vals[i] * 100)}%`; });
+      $('garStats').querySelectorAll('.bar i').forEach((el, i) => { el.style.width = `${Math.round(Math.max(0.06, Math.min(1, rows[i][2])) * 100)}%`; });
     });
     const btn = $('garSelect');
     btn.disabled = !!lock;
@@ -174,7 +175,11 @@ export function initMenu(api) {
     renderTrack(true);
     busy = false;
   }
-  $('trkStart').addEventListener('click', () => { if (busy) return; a.confirmUI?.(); api.startRace(); });
+  $('trkStart').addEventListener('click', () => {
+    if (busy) return;
+    if (api.lockLabel(api.tracks[tIdx].id)) { a.backUI?.(); $('trkStart').animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'none' }], { duration: 220 }); return; }
+    a.confirmUI?.(); api.startRace();
+  });
   function renderTrack(swap) {
     const t = api.tracks[tIdx], r = api.records().find((x) => x.id === t.id);
     const name = $('trkName');
@@ -184,7 +189,9 @@ export function initMenu(api) {
     $('trkDesc').textContent = t.desc;
     $('trkCount').textContent = `TRACK ${tIdx + 1} / ${api.tracks.length}`;
     $('trkDots').innerHTML = api.tracks.map((_, i) => `<i class="${i === tIdx ? 'on' : ''}"></i>`).join('');
-    $('trkBest').innerHTML = r.best == null ? '<span class="lbl">Personal best</span><b>--:--.--</b>'
+    const lock = api.lockLabel(t.id);
+    const st = $('trkStart'); st.disabled = !!lock; st.textContent = lock ? 'LOCKED' : 'START RACE';
+    $('trkBest').innerHTML = lock ? `<span class="lbl" style="color:var(--o)">\u{1F512} ${esc(lock)}</span>` : r.best == null ? '<span class="lbl">Personal best</span><b>--:--.--</b>'
       : `<span class="lbl">Personal best</span><i class="medal ${r.medal || 'none'}"></i><b>${esc(api.fmt(r.best))}</b>`;
     $('trkTargets').innerHTML = ['gold', 'silver', 'bronze'].map((m, i) => `<span><i class="medal ${m}"></i>${esc(api.fmt(r.targets[i]))}</span>`).join('');
   }
@@ -194,7 +201,7 @@ export function initMenu(api) {
     const recs = api.records(), medals = recs.filter((r) => r.medal).length, wins = recs.filter((r) => r.won).length;
     const unlocked = api.skins.filter((s) => !api.lockLabel(s.id)).length;
     $('recList').innerHTML = `<div class="summary"><div><span class="lbl">Medals</span><b>${medals} / ${recs.length}</b></div><div><span class="lbl">Wins</span><b>${wins} / ${recs.length}</b></div><div><span class="lbl">Cars</span><b>${unlocked} / ${api.skins.length}</b></div></div>` +
-      recs.map((r) => `<div class="row rec"><div><h4>${esc(r.title)}</h4><p>${r.won ? 'Won' : 'Not won yet'} · Gold ${esc(api.fmt(r.targets[0]))}</p></div>
+      recs.map((r) => `<div class="row rec"><div><h4>${esc(r.title)}</h4><p>${api.lockLabel(r.id) ? `\u{1F512} ${esc(api.lockLabel(r.id))}` : `${r.won ? 'Won' : 'Not won yet'} · Gold ${esc(api.fmt(r.targets[0]))}`}</p></div>
         <div class="time">${r.best == null ? '<small>NO TIME SET</small>--:--.--' : `<small>${r.medal ? r.medal.toUpperCase() + ' MEDAL' : 'NO MEDAL'}</small><i class="medal ${r.medal || 'none'}"></i>${esc(api.fmt(r.best))}`}</div></div>`).join('');
   }
 

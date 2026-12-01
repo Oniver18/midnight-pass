@@ -182,51 +182,55 @@ export function buildTrack(scene, theme) {
     scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })));
   }
 
-  // --- shortcuts: straight sandy paths across the inside of the tightest right-hand bends
+  // --- shortcuts: alternate routes across the inside of big bends; each theme lists the kinds it gets
+  const KINDS = {
+    sand: { w: 5, edge: 14, min: 30, sign: 'SHORTCUT' },
+    narrow: { w: 2.6, edge: 14, min: 25, sign: 'NARROW ROUTE' },
+    alley: { w: 2.8, edge: 2.4, min: 25, walls: true, sign: 'BACK ALLEY' },
+    bus: { w: 5, edge: 14, min: 40, jump: 'bus', sign: 'DANGER: JUMP' },
+    gap: { w: 5, edge: 4.3, min: 33, bridge: true, cliff: true, jump: 'gap', sign: 'BROKEN BRIDGE' },
+    narrowBridge: { w: 2.6, edge: 2.0, min: 18, bridge: true, cliff: true, sign: 'NARROW BRIDGE' },
+    mega: { w: 5.5, edge: 4.8, min: 45, bridge: true, jump: 'mega', elev: 9, sign: 'GIANT JUMP' },
+  };
   track.shortcuts = [];
-  if (theme.shortcuts) {
-    // candidate corners = local curvature peaks; for each try several cut lengths and keep the one saving the most distance
-    const found = [];
-    for (let i = 70; i < N - 70; i++) {
-      const k = Math.abs(K[i]);
-      if (k < 0.004 || k < Math.abs(K[i - 1]) || k < Math.abs(K[i + 1])) continue;
-      const sc = i * step, side = K[i] < 0 ? 1 : -1, SC = theme.shortcuts;
-      if (SC.bridge && side < 0) continue; // bridges span the cliff side only
-      if (sc < track.startS + 250 || sc > track.finishS - 250) continue;
+  const SC = theme.shortcuts;
+  if (SC) {
+    const peaks = [];
+    for (let i = 70; i < N - 70; i++) { const k = Math.abs(K[i]); if (k >= 0.004 && k >= Math.abs(K[i - 1]) && k >= Math.abs(K[i + 1])) peaks.push(i); }
+    const bez = (A, c1x, c1z, c2x, c2z, B, f) => { const u = 1 - f; return [u * u * u * A.x + 3 * u * u * f * c1x + 3 * u * f * f * c2x + f * f * f * B.x, u * u * u * A.z + 3 * u * u * f * c1z + 3 * u * f * f * c2z + f * f * f * B.z]; };
+    for (const kind of SC.kinds) {
+      const kd = KINDS[kind];
       let best = null;
-      for (let L = 50; L <= 170; L += 15) {
-        const sa = sc - L, sb = sc + L, A = track.pointAt(sa, side * 2), B = track.pointAt(sb, side * 2), pts = [];
-        // cubic bezier leaving and rejoining in line with the road
-        const d = Math.hypot(B.x - A.x, B.z - A.z) / 3, ta = TF[idxAt(sa)], tb = TF[idxAt(sb)];
-        const c1x = A.x + ta.x * d, c1z = A.z + ta.z * d, c2x = B.x - tb.x * d, c2z = B.z - tb.z * d;
-        let len = 0, lx = A.x, lz = A.z;
-        for (let k2 = 1; k2 <= 40; k2++) {
-          const f = k2 / 40, u = 1 - f, x = u * u * u * A.x + 3 * u * u * f * c1x + 3 * u * f * f * c2x + f * f * f * B.x, z = u * u * u * A.z + 3 * u * u * f * c1z + 3 * u * f * f * c2z + f * f * f * B.z;
-          len += Math.hypot(x - lx, z - lz); lx = x; lz = z;
+      for (const i of peaks) {
+        const sc = i * step, side = K[i] < 0 ? 1 : -1;
+        if ((kd.cliff && side < 0) || sc < track.startS + 250 || sc > track.finishS - 250) continue;
+        for (let L = 50; L <= 170; L += 15) {
+          const sa = sc - L, sb = sc + L;
+          if (track.shortcuts.some((z) => sa < z.sb + 150 && sb > z.sa - 150)) continue;
+          const A = track.pointAt(sa, side * 2), B = track.pointAt(sb, side * 2);
+          const d = Math.hypot(B.x - A.x, B.z - A.z) / 3, ta = TF[idxAt(sa)], tb = TF[idxAt(sb)];
+          const c1x = A.x + ta.x * d, c1z = A.z + ta.z * d, c2x = B.x - tb.x * d, c2z = B.z - tb.z * d;
+          let len = 0, lx = A.x, lz = A.z;
+          for (let k2 = 1; k2 <= 40; k2++) { const [x, z] = bez(A, c1x, c1z, c2x, c2z, B, k2 / 40); len += Math.hypot(x - lx, z - lz); lx = x; lz = z; }
+          const saving = (sb - sa) - len;
+          if (best && saving <= best.saving) continue;
+          let ok = true, maxLat = 0;
+          const pts = [];
+          for (let k2 = 0; k2 <= 40 && ok; k2++) {
+            const f = k2 / 40, [x, z] = bez(A, c1x, c1z, c2x, c2z, B, f);
+            const pr = track.project(x, z, idxAt(sa + (sb - sa) * f)), sl = pr.lat * side;
+            if (k2 > 6 && k2 < 34 && sl < HW - 0.5) ok = false;
+            // bridges run level between the two ends (the giant jump rises onto a tall steel causeway)
+            const lift = kd.elev ? kd.elev * THREE.MathUtils.smoothstep(f, 0, 0.25) * (1 - THREE.MathUtils.smoothstep(f, 0.75, 1)) : 0;
+            const y = kd.bridge ? A.y + (B.y - A.y) * f + lift : P[pr.i].y + track.heightAt(side, Math.max(HW, sl), pr.s);
+            if ((!kd.bridge && (y < SC.minY || Math.abs(y - P[pr.i].y) > SC.maxDy)) || sl > 70 || track.nearOtherRoad(x, z, pr.i, RAIL + 8) >= 0) ok = false;
+            maxLat = Math.max(maxLat, sl);
+            pts.push(new THREE.Vector3(x, y, z));
+          }
+          if (ok && maxLat > 12) best = { sa, sb, side, maxLat, A, B, pts, saving };
         }
-        const saving = (sb - sa) - len;
-        if (best && saving <= best.saving) continue;
-        let ok = true, maxLat = 0;
-        for (let k2 = 0; k2 <= 40 && ok; k2++) {
-          const f = k2 / 40, u = 1 - f;
-          const x = u * u * u * A.x + 3 * u * u * f * c1x + 3 * u * f * f * c2x + f * f * f * B.x, z = u * u * u * A.z + 3 * u * u * f * c1z + 3 * u * f * f * c2z + f * f * f * B.z;
-          const pr = track.project(x, z, idxAt(sa + (sb - sa) * f));
-          const sl = pr.lat * side;
-          if (k2 > 6 && k2 < 34 && sl < HW - 0.5) ok = false;
-          const y = SC.bridge ? A.y + (B.y - A.y) * f : P[pr.i].y + track.heightAt(side, Math.max(HW, sl), pr.s);
-          if ((!SC.bridge && (y < SC.minY || Math.abs(y - P[pr.i].y) > SC.maxDy)) || sl > 70 || track.nearOtherRoad(x, z, pr.i, RAIL + 8) >= 0) ok = false;
-          maxLat = Math.max(maxLat, sl);
-          pts.push(new THREE.Vector3(x, y, z));
-        }
-        if (ok && maxLat > 12) best = { sa, sb, side, maxLat, A, B, pts, saving };
       }
-      if (best && best.saving > 25) found.push(best);
-    }
-    found.sort((a, b) => b.saving - a.saving);
-    for (const f of found) {
-      if (track.shortcuts.length >= theme.shortcuts.count) break;
-      if (track.shortcuts.some((z) => f.sa < z.sb + 150 && f.sb > z.sa - 150)) continue;
-      track.shortcuts.push(f);
+      if (best && best.saving > kd.min) track.shortcuts.push(Object.assign(best, kd, { kind }));
     }
   }
   const segDist = (x, z, a, b) => {
@@ -235,15 +239,17 @@ export function buildTrack(scene, theme) {
   };
   const pathDist = (x, z, c) => { let m = Infinity; for (let k = 1; k < c.pts.length; k++) m = Math.min(m, segDist(x, z, c.pts[k - 1], c.pts[k])); return m; };
   track.shortcutAt = (s, lat) => track.shortcuts.find((z) => lat * z.side > 0 && s > z.sa - 1 && s < z.sb + 1);
-  track.nearShortcut = (x, z, m) => track.shortcuts.some((c) => pathDist(x, z, c) < m);
-  // distance along each path + optional jump (ramp, wrecked bus, landing ramp) for the city
+  track.nearShortcut = (x, z, m) => track.shortcuts.some((c) => pathDist(x, z, c) < m + c.w - 5);
+  // distance along each path + jump layout
   for (const c of track.shortcuts) {
     c.cum = [0];
     for (let k = 1; k < c.pts.length; k++) c.cum.push(c.cum[k - 1] + Math.hypot(c.pts[k].x - c.pts[k - 1].x, c.pts[k].z - c.pts[k - 1].z));
     c.len = c.cum[c.cum.length - 1];
     const m = c.len * 0.5;
-    if (theme.shortcuts.jump) c.jump = { r0: m - 14, o0: m, o1: m + 12, l1: m + 24, h: 2.6, hl: 2.0, top: 2.4 };
-    if (theme.shortcuts.bridge) c.jump = { r0: m - 16, o0: m, o1: m + 18, l1: m + 18, h: 2.4, hl: 0, top: -1, gap: true };
+    if (c.jump === 'bus') c.jump = { r0: m - 14, o0: m, o1: m + 12, l1: m + 24, h: 2.6, hl: 2.0, top: 2.4 };
+    else if (c.jump === 'gap') c.jump = { r0: m - 16, o0: m, o1: m + 18, l1: m + 18, h: 2.4, hl: 0, top: -1, gap: true };
+    else if (c.jump === 'mega') c.jump = { r0: m - 24, o0: m - 4, o1: m + 26, l1: m + 26, h: 3.4, hl: 0, top: -1, gap: true, mega: true };
+    else c.jump = null;
   }
   const jumpH = (j, a) => (!j ? 0 : j.gap && a > j.o0 && a < j.o1 ? -80 : a > j.r0 && a < j.o0 ? j.h * (a - j.r0) / (j.o0 - j.r0) : a >= j.o1 && a < j.l1 ? j.hl * (1 - (a - j.o1) / (j.l1 - j.o1)) : 0);
   // where am I along a shortcut path, and how high is its surface there?
@@ -261,7 +267,7 @@ export function buildTrack(scene, theme) {
   };
   track.groundAt = (s, lat, x, z) => {
     const c = track.shortcutAt(s, lat);
-    if (c) { const pi = track.pathInfo(c, x, z); if (pi.d < 5.5) return pi.ground; }
+    if (c) { const pi = track.pathInfo(c, x, z); if (pi.d < c.w + 0.5) return pi.ground; }
     return track.groundY(s, lat);
   };
   track.groundY = (s, lat) => {
@@ -270,61 +276,70 @@ export function buildTrack(scene, theme) {
   };
   const inGap = (side, s) => track.shortcuts.some((z) => z.side === side && s > z.sa - 2 && s < z.sb + 2);
   for (const c of track.shortcuts) {
-    const pos = [], idx = [];
+    const pos = [], idx = [], j = c.jump;
+    const inHole = (k) => j?.gap && c.cum[k] > j.o0 && c.cum[k - 1] < j.o1;
     c.pts.forEach((p, k) => {
       const q0 = c.pts[Math.max(0, k - 1)], q1 = c.pts[Math.min(c.pts.length - 1, k + 1)];
       const dx = q1.x - q0.x, dz = q1.z - q0.z, len = Math.hypot(dx, dz), nx = -dz / len, nz = dx / len;
-      pos.push(p.x - nx * 5, p.y + 0.14, p.z - nz * 5, p.x + nx * 5, p.y + 0.14, p.z + nz * 5);
-      const inHole = c.jump?.gap && c.cum[k] > c.jump.o0 && c.cum[k - 1] < c.jump.o1;
-      if (k && !inHole) { const a = (k - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      pos.push(p.x - nx * c.w, p.y + 0.14, p.z - nz * c.w, p.x + nx * c.w, p.y + 0.14, p.z + nz * c.w);
+      if (k && !inHole(k)) { const a = (k - 1) * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
     });
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: c.jump?.gap ? '#7a5638' : '#b98a52', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
-    if (c.jump?.gap) { // broken bridge: pillars down the cliff and side rails (none across the gap)
-      const wood = new THREE.MeshLambertMaterial({ color: '#4a3424' });
+    const deckCol = c.bridge ? (c.kind === 'mega' ? '#5c5866' : theme.bridgeColor || '#7a5638') : theme.pathColor || '#b98a52';
+    scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: deckCol, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    // bridges: pillars + side rails (none across a gap); alleys: tall walls with a neon edge
+    if (c.bridge || c.walls) {
+      const mat = new THREE.MeshLambertMaterial({ color: c.walls ? '#24222e' : c.kind === 'mega' ? '#3c3a44' : theme.bridgeRail || '#4a3424' });
+      const glow = c.walls ? new THREE.MeshBasicMaterial({ color: '#ff3cc8' }) : c.kind === 'mega' ? new THREE.MeshBasicMaterial({ color: '#ffc21a' }) : null;
       c.pts.forEach((p, k) => {
-        if (k === 0 || k === c.pts.length - 1 || (c.cum[k] > c.jump.o0 - 2 && c.cum[k] < c.jump.o1 + 2)) return;
+        if (k === c.pts.length - 1) return;
         const q = c.pts[k + 1], hd = Math.atan2(q.x - p.x, q.z - p.z), L = Math.hypot(q.x - p.x, q.z - p.z);
-        if (k % 3 === 0) { const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 60, 6), wood); pil.position.set(p.x, p.y - 30, p.z); scene.add(pil); }
-        if (c.cum[k + 1] > c.jump.o0 - 2 && c.cum[k] < c.jump.o1 + 2) return;
-        for (const sx of [-5, 5]) {
-          const rl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, L), wood);
-          rl.position.set((p.x + q.x) / 2 + Math.cos(hd) * sx, (p.y + q.y) / 2 + 0.9, (p.z + q.z) / 2 - Math.sin(hd) * sx);
-          rl.rotation.y = hd; scene.add(rl);
+        const nearHole = j?.gap && c.cum[k + 1] > j.o0 - 2 && c.cum[k] < j.o1 + 2;
+        if (c.bridge && k % 3 === 0 && k > 0 && !nearHole) { const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 70, 6), mat); pil.position.set(p.x, p.y - 35, p.z); scene.add(pil); }
+        if (nearHole || (c.walls && (k < 3 || k > c.pts.length - 4))) return;
+        const hgt = c.walls ? 3.6 : 0.15, yy = c.walls ? 1.8 : 0.9;
+        for (const sx of [-1, 1]) {
+          const ox = Math.cos(hd) * sx * (c.w + 0.15), oz = -Math.sin(hd) * sx * (c.w + 0.15);
+          const rl = new THREE.Mesh(new THREE.BoxGeometry(c.walls ? 0.4 : 0.15, hgt, L + 0.05), mat);
+          rl.position.set((p.x + q.x) / 2 + ox, (p.y + q.y) / 2 + yy, (p.z + q.z) / 2 + oz); rl.rotation.y = hd; scene.add(rl);
+          if (glow) { const g2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, L + 0.05), glow); g2.position.set(rl.position.x, (p.y + q.y) / 2 + (c.walls ? 3.65 : 1.0), rl.position.z); g2.rotation.y = hd; scene.add(g2); }
         }
       });
     }
-    // wooden sign before the entry
-    if (c.jump) { // kicker ramp (+ wrecked neon bus and landing ramp in the city)
-      const j = c.jump, at = (a) => { let k = 1; while (k < c.cum.length - 1 && c.cum[k] < a) k++; const p0 = c.pts[k - 1], p1 = c.pts[k], f = (a - c.cum[k - 1]) / (c.cum[k] - c.cum[k - 1]); return { x: p0.x + (p1.x - p0.x) * f, y: p0.y + (p1.y - p0.y) * f + 0.14, z: p0.z + (p1.z - p0.z) * f, h: Math.atan2(p1.x - p0.x, p1.z - p0.z) }; };
-      const rampMat = new THREE.MeshLambertMaterial({ color: '#3a3648' }), neonMat = new THREE.MeshBasicMaterial({ color: '#ffd23c' });
+    if (j) { // kicker ramp (+ wrecked neon bus and landing ramp in the city)
+      const at = (a) => { let k = 1; while (k < c.cum.length - 1 && c.cum[k] < a) k++; const p0 = c.pts[k - 1], p1 = c.pts[k], f = (a - c.cum[k - 1]) / (c.cum[k] - c.cum[k - 1]); return { x: p0.x + (p1.x - p0.x) * f, y: p0.y + (p1.y - p0.y) * f + 0.14, z: p0.z + (p1.z - p0.z) * f, h: Math.atan2(p1.x - p0.x, p1.z - p0.z) }; };
+      const rampMat = new THREE.MeshLambertMaterial({ color: j.mega ? '#d8a21a' : '#3a3648' }), neonMat = new THREE.MeshBasicMaterial({ color: j.mega ? '#111111' : '#ffd23c' });
       const wedge = (a0, a1, h0, h1) => {
-        const p = at((a0 + a1) / 2), L = a1 - a0;
+        const p = at((a0 + a1) / 2), L = a1 - a0, W = c.w * 2 - 0.4;
         const g = new THREE.Group();
-        g.add(new THREE.Mesh(extrudeWedge(L, h0, h1, 8), rampMat));
-        for (const sx of [-4, 4]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, Math.hypot(L, h1 - h0)), neonMat); e.position.set(sx, (h0 + h1) / 2 + 0.05, 0); e.rotation.x = -Math.atan2(h1 - h0, L); g.add(e); }
+        g.add(new THREE.Mesh(extrudeWedge(L, h0, h1, W), rampMat));
+        for (const sx of [-W / 2, W / 2]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, Math.hypot(L, h1 - h0)), neonMat); e.position.set(sx, (h0 + h1) / 2 + 0.05, 0); e.rotation.x = -Math.atan2(h1 - h0, L); g.add(e); }
         g.position.set(p.x, p.y, p.z); g.rotation.y = p.h; scene.add(g);
       };
       wedge(j.r0, j.o0, 0, j.h);
-      if (j.gap) { /* the gap itself is the obstacle */ } else {
-      wedge(j.o1, j.l1, j.hl, 0);
-      const bp = at((j.o0 + j.o1) / 2), bus = new THREE.Group();
-      bus.add(new THREE.Mesh(new THREE.BoxGeometry(7.6, j.top - 0.1, j.o1 - j.o0 - 1), new THREE.MeshLambertMaterial({ color: '#ff3cc8' })));
-      bus.children[0].position.y = (j.top - 0.1) / 2;
-      for (const yy of [0.8, 1.6]) { const st = new THREE.Mesh(new THREE.BoxGeometry(7.7, 0.12, j.o1 - j.o0 - 0.8), new THREE.MeshBasicMaterial({ color: '#2ef2ff' })); st.position.y = yy; bus.add(st); }
-      bus.position.set(bp.x, bp.y, bp.z); bus.rotation.y = bp.h + 0.08; scene.add(bus);
+      if (!j.gap) {
+        wedge(j.o1, j.l1, j.hl, 0);
+        const bp = at((j.o0 + j.o1) / 2), bus = new THREE.Group();
+        bus.add(new THREE.Mesh(new THREE.BoxGeometry(7.6, j.top - 0.1, j.o1 - j.o0 - 1), new THREE.MeshLambertMaterial({ color: '#ff3cc8' })));
+        bus.children[0].position.y = (j.top - 0.1) / 2;
+        for (const yy of [0.8, 1.6]) { const st = new THREE.Mesh(new THREE.BoxGeometry(7.7, 0.12, j.o1 - j.o0 - 0.8), new THREE.MeshBasicMaterial({ color: '#2ef2ff' })); st.position.y = yy; bus.add(st); }
+        bus.position.set(bp.x, bp.y, bp.z); bus.rotation.y = bp.h + 0.08; scene.add(bus);
       }
     }
-    const sTex = canvasTex(256, 96, (g, w, h) => {
-      g.fillStyle = '#7a4a26'; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#f4e2b8'; g.font = 'bold 46px serif'; g.textAlign = 'center'; g.fillText(c.side > 0 ? 'SHORTCUT \u2198' : '\u2199 SHORTCUT', w / 2, 64, w - 16);
+    // warning sign before the entry
+    const danger = c.jump && c.jump.top !== 2.4 || c.kind === 'bus';
+    const sTex = canvasTex(320, 96, (g, w, h) => {
+      g.fillStyle = theme.signBg || '#7a4a26'; g.fillRect(0, 0, w, h);
+      if (danger) { g.fillStyle = '#ffc21a'; for (let x = -40; x < w; x += 40) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + 20, h); g.lineTo(x + 40, h - 14); g.lineTo(x + 20, h - 14); g.fill(); } }
+      g.fillStyle = theme.signInk || '#f4e2b8'; g.font = 'bold 40px sans-serif'; g.textAlign = 'center';
+      g.fillText(c.side > 0 ? `${c.sign} ↘` : `↙ ${c.sign}`, w / 2, 56, w - 16);
     });
-    const wood = new THREE.MeshLambertMaterial({ color: '#6a4226' });
+    const wood = new THREE.MeshLambertMaterial({ color: '#4a3a30' });
     const sg = new THREE.Group(), si = idxAt(c.sa - 30), sp = P[si];
-    const board = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.05, 0.12), [wood, wood, wood, wood, new THREE.MeshBasicMaterial({ map: sTex }), wood]);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 0.12), [wood, wood, wood, wood, new THREE.MeshBasicMaterial({ map: sTex }), wood]);
     board.position.y = 1.9;
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.9, 0.14), wood);
     post.position.y = 0.95;
@@ -401,5 +416,6 @@ export function buildTrack(scene, theme) {
   let minY = Infinity;
   for (const p of P) minY = Math.min(minY, p.y);
   track.minY = minY;
+  track.gravity = theme.gravity; // Atlantis: floaty underwater jumps
   return track;
 }

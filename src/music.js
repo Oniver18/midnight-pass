@@ -120,6 +120,48 @@ export const SONGS = {
   },
 };
 
+// extra tracks for the bonus maps (also original)
+SONGS.construction = { // "Steel & Dust": chunky, driving work-site groove
+  bpm: 112, steps: 16, div: 4,
+  chords: [[57, 60, 64], [55, 59, 62], [53, 57, 60], [52, 56, 59]], // Am G F E
+  mel: [
+    [[0, 69, 3], [3, 72, 3], [6, 71, 2], [8, 69, 4], [12, 67, 4]],
+    [[0, 67, 6], [6, 71, 2], [8, 74, 8]],
+    [[0, 72, 3], [3, 71, 3], [6, 69, 2], [8, 65, 4], [12, 69, 4]],
+    [[0, 68, 8], [8, 71, 4], [12, 64, 4]],
+  ],
+  play(I, bar, st, t, sd) {
+    const ch = this.chords[bar % 4], cyc = Math.floor(bar / 4) % 4;
+    if (st === 0 || st === 8 || st === 10) I.kick(t, 1.05);
+    if (st === 4 || st === 12) I.snare(t);
+    if (st % 2 === 0) I.hat(t, st % 4 === 2 ? 1 : 0.6);
+    if (st === 6 || (st === 14 && bar % 2)) I.pluck(t, 96, sd * 0.4, { types: ['square'], cut: 6000, cutEnv: 0, peak: 0.035, rel: 0.05, rev: 0.2 }); // anvil clank
+    if (st % 2 === 0) I.bass(t, ch[0] - 24 + (st % 8 === 6 ? 12 : 0), sd * 1.5, { types: ['sawtooth', 'square'], cut: 500, cutEnv: 1100, q: 5, peak: 0.15 });
+    if (cyc > 0 && st % 4 === 0) ch.forEach((m) => I.pluck(t, m, sd * 1.6, { types: ['sawtooth'], cut: 1400, cutEnv: 1200, peak: 0.022, rev: 0.15 }));
+    if (cyc >= 2) playMel(I, this.mel, bar, st, t, sd, { types: ['sawtooth', 'square'], detune: 12, cut: 2200, peak: 0.05, vib: 8, rev: 0.3 });
+  },
+};
+SONGS.atlantis = { // "Deep Blue": dreamy, glassy and floaty
+  bpm: 86, steps: 16, div: 4, gain: 1.2,
+  chords: [[50, 53, 57, 60], [46, 50, 53, 57], [53, 57, 60, 64], [48, 52, 55, 59]], // Dm9 Bbmaj7 Fmaj7 Cmaj7-ish
+  mel: [
+    [[0, 74, 4], [4, 72, 2], [6, 69, 2], [8, 72, 8]],
+    [[0, 70, 4], [4, 69, 4], [8, 65, 8]],
+    [[0, 69, 2], [2, 72, 2], [4, 76, 4], [8, 74, 4], [12, 72, 4]],
+    [[0, 71, 8], [8, 67, 8]],
+  ],
+  play(I, bar, st, t, sd) {
+    const ch = this.chords[bar % 4], cyc = Math.floor(bar / 4) % 4;
+    if (st === 0) I.pad(t, ch.map((m) => m + 12), sd * 15.5, { cut: 900, peak: 0.024 });
+    if (st === 0 || st === 10) I.kick(t, 0.6);
+    if (st === 8) I.snare(t, 0.35);
+    if (st % 2 === 1) I.shaker(t, 0.35);
+    if (st === 0 || st === 8) I.bass(t, ch[0] - 12, sd * 7, { types: ['triangle', 'sine'], cut: 400, cutEnv: 200, peak: 0.16, rel: 0.3 });
+    if (st % 2 === 0) I.steel(t, ch[(st / 2) % 4] + 24, sd * 1.5);
+    if (cyc >= 2) playMel(I, this.mel, bar, st, t, sd, { types: ['triangle', 'sine'], detune: 4, cut: 3000, cutEnv: 0, peak: 0.07, vib: 18, rev: 0.6 });
+  },
+};
+
 export { makeInstruments };
 
 export class Music {

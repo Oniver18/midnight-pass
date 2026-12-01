@@ -184,15 +184,62 @@ function volt() {
   return g;
 }
 
+function tractor() {
+  const g = new THREE.Group();
+  const paint = lam('#f2b21a'), dark = lam('#1a1a1e'), glass = lam('#2a3440'), chrome = lam('#c8ccd4');
+  g.add(mesh(new THREE.BoxGeometry(1.5, 0.9, 2.4), paint, 0, 1.15, 0.95));                       // long hood
+  g.add(mesh(new THREE.BoxGeometry(1.9, 0.35, 4.2), dark, 0, 0.6, 0.1));                         // chassis
+  g.add(mesh(new THREE.BoxGeometry(1.9, 1.5, 1.6), paint, 0, 1.55, -1.1));                       // cab
+  g.add(mesh(new THREE.BoxGeometry(1.75, 1.0, 1.5), glass, 0, 1.85, -1.08));                     // cab windows
+  g.add(mesh(new THREE.BoxGeometry(2.0, 0.12, 1.75), paint, 0, 2.38, -1.1));                     // roof
+  g.add(mesh(new THREE.BoxGeometry(1.6, 0.5, 0.15), chrome, 0, 1.0, 2.18));                      // grille
+  const big = new THREE.CylinderGeometry(0.78, 0.78, 0.55, 14).rotateZ(Math.PI / 2), small = new THREE.CylinderGeometry(0.45, 0.45, 0.35, 12).rotateZ(Math.PI / 2);
+  for (const x of [1.15, -1.15]) { g.add(mesh(big, dark, x, 0.78, -1.15)); g.add(mesh(small, dark, x * 0.95, 0.45, 1.55)); }
+  const hub = new THREE.CylinderGeometry(0.32, 0.32, 0.58, 10).rotateZ(Math.PI / 2);
+  for (const x of [1.16, -1.16]) g.add(mesh(hub, paint, x, 0.78, -1.15));
+  // the giant twin exhaust stacks
+  const stacks = new THREE.Group();
+  for (const x of [0.55, -0.55]) {
+    stacks.add(mesh(new THREE.CylinderGeometry(0.16, 0.2, 3.2, 10), chrome, x, 2.75, 0.55));
+    stacks.add(mesh(new THREE.CylinderGeometry(0.24, 0.17, 0.35, 10), dark, x, 4.45, 0.55));
+  }
+  g.add(stacks);
+  const lights = new THREE.MeshBasicMaterial({ color: '#fff3c8' }), tail = new THREE.MeshBasicMaterial({ color: '#ff1e3c' });
+  for (const sx of [-1, 1]) { g.add(mesh(new THREE.BoxGeometry(0.3, 0.2, 0.06), lights, sx * 0.55, 1.35, 2.18)); g.add(mesh(new THREE.BoxGeometry(0.3, 0.16, 0.06), tail, sx * 0.75, 0.95, -1.92)); }
+  g.userData.animate = (t, speed) => { stacks.position.y = Math.abs(Math.sin(t * (8 + Math.abs(speed) * 0.4))) * 0.04; };
+  return g;
+}
+
+// surprisingly simple: an egg of a fish on four wheels
+function fish() {
+  const g = new THREE.Group();
+  const scale = lam('#ff8a3c'), fin = lam('#ffd23c', { side: THREE.DoubleSide });
+  const body = mesh(new THREE.SphereGeometry(1, 12, 8), scale, 0, 1.05, 0.1);
+  body.scale.set(0.95, 0.75, 2.1);
+  g.add(body);
+  const tailGeo = new THREE.ConeGeometry(0.55, 0.9, 4).rotateX(-Math.PI / 2).scale(0.15, 1.1, 0.9);
+  g.add(mesh(tailGeo, fin, 0, 1.1, -2.35));
+  const dorsal = mesh(new THREE.ConeGeometry(0.4, 0.9, 3).scale(0.25, 1, 1.4), fin, 0, 1.95, -0.1);
+  g.add(dorsal);
+  for (const sx of [-1, 1]) {
+    g.add(mesh(new THREE.SphereGeometry(0.2, 10, 8), lam('#ffffff'), sx * 0.62, 1.3, 1.55));
+    g.add(mesh(new THREE.SphereGeometry(0.1, 8, 6), lam('#111111'), sx * 0.72, 1.32, 1.68));
+  }
+  wheels(g, 0.82, 1.3, 0.34, 0.26);
+  return g;
+}
+
 export const SKINS = [
-  { id: 'classic', name: 'Classic', color: '#d0283c', build: () => makeCarMesh('#d0283c', false) },
-  { id: 'sports', name: 'Stiletto', color: '#ffc21a', build: sports, rearY: 1.25 },
-  { id: 'pickle', name: 'Pickle', color: '#5f9e3a', build: pickle, rearY: 2.15 },
-  { id: 'tutu', name: 'Tutu', color: '#ff7ac4', build: tutu },
-  { id: 'tophat', name: 'Top Hat', color: '#2c2438', build: topHat },
-  { id: 'wolf', name: 'Wolf', color: '#7c8290', build: wolf },
-  { id: 'pirate', name: 'Jolly Roger', color: '#7a4a26', build: pirate },
-  { id: 'volt', name: 'Volt', color: '#eef1f6', build: volt },
+  { id: 'classic', stats: { top: 62, accel: 1, handling: 1, grip: 1, boost: 1 }, name: 'Classic', color: '#d0283c', build: () => makeCarMesh('#d0283c', false) },
+  { id: 'sports', stats: { top: 65, accel: 1.08, handling: 1.02, grip: 0.9, boost: 1 }, name: 'Stiletto', color: '#ffc21a', build: sports, rearY: 1.25 },
+  { id: 'pickle', stats: { top: 59.5, accel: 0.96, handling: 1.15, grip: 1.15, boost: 1.05 }, name: 'Pickle', color: '#5f9e3a', build: pickle, rearY: 2.15 },
+  { id: 'tutu', stats: { top: 61, accel: 1.05, handling: 1.2, grip: 0.82, boost: 1 }, name: 'Tutu', color: '#ff7ac4', build: tutu },
+  { id: 'tophat', stats: { top: 63.5, accel: 0.95, handling: 0.96, grip: 1.1, boost: 1.05 }, name: 'Top Hat', color: '#2c2438', build: topHat },
+  { id: 'wolf', stats: { top: 62.5, accel: 1.14, handling: 1.03, grip: 0.95, boost: 1 }, name: 'Wolf', color: '#7c8290', build: wolf },
+  { id: 'pirate', stats: { top: 63, accel: 0.92, handling: 1, grip: 1.2, boost: 1.15 }, name: 'Jolly Roger', color: '#7a4a26', build: pirate },
+  { id: 'volt', stats: { top: 66, accel: 1.2, handling: 1, grip: 1, boost: 1.1 }, name: 'Volt', color: '#eef1f6', build: volt },
+  { id: 'tractor', stats: { top: 57, accel: 1.28, handling: 0.88, grip: 1.25, boost: 1.4 }, name: 'Big Stack', color: '#f2b21a', build: tractor, rearY: 2.75 },
+  { id: 'fish', stats: { top: 64.5, accel: 1.02, handling: 1.25, grip: 0.8, boost: 1.05 }, name: 'Guppy', color: '#ff8a3c', build: fish, rearY: 2.2 },
 ];
 
 // Skin picker: live 3D icons rendered by one small shared renderer; hovered icon spins.

@@ -49,6 +49,8 @@
   #nitro b i { display: inline-block; width: 12px; height: 20px; margin-left: 4px; border-radius: 3px; border: 2px solid #2ef2ff; vertical-align: -5px; }
   #nitro b i.on { background: #2ef2ff; box-shadow: 0 0 10px #2ef2ff; }
   #nitro.firing { color: #2ef2ff; }
+  #nitro .dc { display: block; height: 4px; margin-top: 6px; background: rgba(255,255,255,.18); transform: skewX(-30deg); }
+  #nitro .dc i { display: block; height: 100%; background: linear-gradient(90deg, #ff9a3c, #2ef2ff); }
   #msg { top: 24%; left: 50%; transform: translate(-50%, -50%); font-size: 46px; color: #fff; opacity: 0; letter-spacing: 3px; }
   #msg.show { animation: msg 1.1s ease-out; }
   @keyframes msg { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); } 15% { opacity: 1; transform: translate(-50%, -50%) scale(1.15); } 70% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -60%) scale(1); } }
@@ -215,6 +217,8 @@
   .pb b { font-size: 38px; font-weight: 900; font-variant-numeric: tabular-nums; }
   .pb .medal { width: 22px; height: 22px; align-self: center; }
   .targets { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; font-size: 14px; font-weight: 700; color: var(--mut); font-variant-numeric: tabular-nums; }
+  #scrTrack .arrow { top: 34%; }
+  .trkInfo h3 { font-size: clamp(36px, 5.2vw, 70px); }
   #trkStart { position: absolute; right: max(46px, env(safe-area-inset-right)); bottom: max(58px, env(safe-area-inset-bottom)); z-index: 3; }
   /* sheets: records, settings, how to play */
   .sheet { position: absolute; top: 96px; bottom: 40px; left: 50%; transform: translateX(-50%); width: min(880px, calc(100% - 48px)); overflow-y: auto; touch-action: pan-y; padding: 4px 2px 20px; }

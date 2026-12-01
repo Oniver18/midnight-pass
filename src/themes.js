@@ -3,7 +3,7 @@ const nz = (s, k) => Math.sin(s * 0.013 + k) * 0.5 + Math.sin(s * 0.037 + 1.3 + 
 
 export const THEMES = {
   mountain: {
-    id: 'mountain', title: 'MOUNTAIN HIGH', subtitle: 'Sunset descent through the pines', shortcuts: { count: 1, bridge: true },
+    id: 'mountain', title: 'MOUNTAIN HIGH', subtitle: 'Sunset descent through the pines', shortcuts: { kinds: ['gap', 'narrowBridge'] },
     seed: 20261130, turn: [0.25, 0.55, 0.2, 0.5], clampH: 1.15,
     elev: (i, r, y) => y - 7 + r * 8.5,
     fog: ['#c45f7c', 90, 1100],
@@ -23,7 +23,7 @@ export const THEMES = {
   },
 
   beach: {
-    id: 'beach', title: "PIRATE'S PASS", subtitle: 'Coastal run past the pirate bay', shortcuts: { count: 2, maxDy: 99, minY: 0.5 },
+    id: 'beach', title: "PIRATE'S PASS", subtitle: 'Coastal run past the pirate bay', shortcuts: { kinds: ['sand', 'narrow'], maxDy: 99, minY: 0.5 },
     seed: 777123, turn: [0.2, 0.5, 0.15, 0.45], clampH: 1.1,
     elev: (i, r) => 9 + Math.sin(i * 0.35) * 4 + r * 1.5,
     fog: ['#a8dcea', 160, 1500],
@@ -43,7 +43,7 @@ export const THEMES = {
   },
 
   city: {
-    id: 'city', title: 'MIDNIGHT DRIFTERS', subtitle: 'Neon streets after dark', shortcuts: { count: 1, maxDy: 3, minY: -1e9, jump: true },
+    id: 'city', title: 'MIDNIGHT DRIFTERS', subtitle: 'Neon streets after dark', shortcuts: { kinds: ['bus', 'alley'], maxDy: 3, minY: -1e9 }, pathColor: '#2a2836', signBg: '#141218', signInk: '#ffd23c',
     seed: 4242, turn: [0.3, 0.6, 0.25, 0.55], clampH: 1.2,
     elev: (i, r) => Math.sin(i * 0.45) * 2.5,
     fog: ['#1c1030', 60, 750],
@@ -55,5 +55,42 @@ export const THEMES = {
     colors: (side, c) => (c < 3 ? '#3a3648' : ['#22202c', '#1a1822']),
     decor: 'city', ground: '#141220',
     crowd: ['#2ef2ff', '#ff3cc8', '#b46cff', '#f2f2ff', '#ffd23c', '#20202a'], accent: '#ff3cc8',
+  },
+
+  construction: {
+    id: 'construction', title: 'CONSTRUCTION SITE', subtitle: 'Dust, cranes and a giant jump',
+    shortcuts: { kinds: ['mega', 'narrow'], maxDy: 4, minY: -1e9 }, pathColor: '#8a6a48', signBg: '#1b1b1b', signInk: '#ffc21a',
+    seed: 9090, turn: [0.3, 0.55, 0.25, 0.5], clampH: 1.15,
+    elev: (i, r) => Math.sin(i * 0.3) * 3 + r,
+    fog: ['#d8996a', 110, 1200],
+    sky: { top: '#3a5a8c', mid: '#c98a6a', sunCol: '#fff0c0', glowCol: '#ffb060', sunDir: [0.5, 0.12, 1], sunSize: 0.998, stars: 0 },
+    hemi: ['#ffe0c0', '#8a6a4a', 2.4], sun: ['#ffc890', 2.4],
+    road: { base: '#3a3634', edge: '#ffc21a', center: '#f4f0e8', glow: 0 },
+    rail: { color: '#ffc21a', glow: false, post: '#2a2a2a', refl: '#ff5a1a' },
+    profile(side, s) { const n = nz(s, side * 2); return { off: [0, 0.8, 4, 14, 40, 90], h: [0, -0.1, 0.1, 0.4 + n * 0.5, 1.5 + n, 3 + 2 * n] }; },
+    colors: (side, c) => (c < 2 ? '#7a6a5a' : c === 2 ? '#8a6a48' : ['#9a7a52', '#7a5e40']),
+    decor: 'construction', ground: '#7a5e40',
+    crowd: ['#ffc21a', '#ff7a1a', '#ffffff', '#3a8cff', '#2c2c34', '#e8473c'], accent: '#ff7a1a',
+  },
+
+  atlantis: {
+    id: 'atlantis', title: 'ATLANTIS', subtitle: 'Race the sunken city',
+    shortcuts: { kinds: ['gap', 'narrowBridge'] }, bridgeColor: '#9aa8a8', bridgeRail: '#6a7c80', signBg: '#123a48', signInk: '#7ef0ff',
+    seed: 31337, turn: [0.25, 0.55, 0.2, 0.5], clampH: 1.15,
+    elev: (i, r, y) => y - 3 + r * 4.5,
+    fog: ['#0f5a70', 50, 560],
+    sky: { top: '#02121e', mid: '#0a3a52', sunCol: '#bff8ff', glowCol: '#3ad8e8', sunDir: [0.1, 0.9, 0.3], sunSize: 0.995, stars: 0 },
+    hemi: ['#7ef0ff', '#0a2a38', 2.2], sun: ['#bff8ff', 1.6],
+    road: { base: '#6a6458', edge: '#ffd27a', center: '#3ad8e8', glow: 0.25 },
+    rail: { color: '#3ad8e8', glow: true, post: '#8a9a98', refl: '#ffd27a' },
+    profile(side, s) {
+      const n = nz(s, side * 4);
+      return side < 0
+        ? { off: [0, 0.8, 3, 12, 40, 100], h: [0, -0.15, 0.3, 1.5 + n, 4 + 2 * n, 9 + 4 * n] }
+        : { off: [0, 0.8, 2.5, 7, 22, 55], h: [0, -0.15, -1.5, -14 - 5 * n, -40 - 10 * n, -85] };
+    },
+    colors: (side, c) => (c < 2 ? '#c9b894' : side < 0 ? ['#d8c8a0', '#b8a880'] : c < 4 ? '#8a7a60' : ['#2a4a58', '#1a3644']),
+    decor: 'atlantis', ground: '#0a2430', gravity: 13,
+    crowd: ['#ffd27a', '#3ad8e8', '#ff8ad0', '#ffffff', '#7a5cff', '#3ad17a'], accent: '#3ad8e8',
   },
 };

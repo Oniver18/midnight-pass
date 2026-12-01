@@ -52,10 +52,10 @@ export function buildScenery(scene, track, theme) {
   if (theme.decor !== 'beach') {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), new THREE.MeshLambertMaterial({ color: theme.ground }));
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(center.x, track.minY - (theme.decor === 'city' ? 0.6 : 130), center.z);
+    ground.position.set(center.x, track.minY - ({ city: 0.6, construction: 1.5 }[theme.decor] ?? 130), center.z);
     scene.add(ground);
   }
-  ({ mountain: mountainDecor, beach: beachDecor, city: cityDecor })[theme.decor](ctx);
+  ({ mountain: mountainDecor, beach: beachDecor, city: cityDecor, construction: constructionDecor, atlantis: atlantisDecor })[theme.decor](ctx);
 
   return { sky, update: (t) => ctx.updates.forEach((f) => f(t)) };
 }
@@ -322,4 +322,129 @@ function cityDecor(ctx) {
   const headGeo = new THREE.BoxGeometry(0.9, 0.18, 0.5).translate(2.1, 7.9, 0);
   instance(scene, poleGeo, new THREE.MeshLambertMaterial({ color: '#2a2836' }), lamps, (it) => ({ rot: it.rot }));
   instance(scene, headGeo, new THREE.MeshBasicMaterial({ color: '#bff8ff' }), lamps, (it) => ({ rot: it.rot }));
+}
+
+// ---------- CONSTRUCTION SITE
+function constructionDecor(ctx) {
+  const { scene, track, rand, center, box } = ctx;
+  const yellow = new THREE.MeshLambertMaterial({ color: '#f2b21a', flatShading: true });
+  const steel = new THREE.MeshLambertMaterial({ color: '#6a6470', flatShading: true });
+  const rust = new THREE.MeshLambertMaterial({ color: '#8a4a2a', flatShading: true });
+  // distant dusty ridges (unfogged silhouettes)
+  for (const [color, dist, hMax] of [['#b07a62', 2600, 500], ['#8a5a50', 2000, 380]]) {
+    const geos = [];
+    for (let a = 0; a < 36; a++) {
+      const ang = (a / 36) * Math.PI * 2 + rand() * 0.1, d = dist + rand() * 400;
+      geos.push(peak(rand, 260 + rand() * 300, hMax * (0.4 + rand() * 0.6), 6).translate(center.x + Math.sin(ang) * d, track.minY - 60, center.z + Math.cos(ang) * d));
+    }
+    scene.add(new THREE.Mesh(mergeGeometries(geos), new THREE.MeshBasicMaterial({ color, fog: false })));
+  }
+  const spot = (minOff, maxOff, margin) => {
+    for (let k = 0; k < 60; k++) {
+      const i = Math.floor(rand() * track.N), side = rand() < 0.5 ? -1 : 1, off = minOff + rand() * (maxOff - minOff);
+      const p = track.P[i], r = track.R[i], x = p.x + r.x * side * off, z = p.z + r.z * side * off;
+      if (track.nearOtherRoad(x, z, -999, margin) < 0 && !track.nearShortcut(x, z, margin)) return { x, z, y: p.y + track.heightAt(side, Math.min(off, 89), i * track.step) - 0.2, h: track.H[i] };
+    }
+    return null;
+  };
+  // tower cranes
+  for (let n = 0; n < 9; n++) {
+    const s = spot(30, 110, 30); if (!s) continue;
+    const H = 38 + rand() * 26, g = new THREE.Group();
+    const mast = new THREE.Mesh(new THREE.BoxGeometry(1.8, H, 1.8), yellow); mast.position.y = H / 2; g.add(mast);
+    for (let y = 2; y < H; y += 3) { const brace = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.15, 2.0), steel); brace.position.y = y; g.add(brace); }
+    const jib = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 46), yellow); jib.position.set(0, H + 1, 14); g.add(jib);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 2.4), steel); cab.position.set(0, H - 0.6, 1.8); g.add(cab);
+    const weight = new THREE.Mesh(new THREE.BoxGeometry(3, 2.4, 4), new THREE.MeshLambertMaterial({ color: '#4a4650' })); weight.position.set(0, H + 0.2, -9); g.add(weight);
+    const L = 10 + rand() * 18, cable = new THREE.Mesh(new THREE.BoxGeometry(0.08, L, 0.08), steel); cable.position.set(0, H + 1 - L / 2, 20 + rand() * 10); g.add(cable);
+    const hook = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 4), rust); hook.position.set(0, H + 1 - L, cable.position.z); g.add(hook);
+    g.position.set(s.x, s.y, s.z); g.rotation.y = rand() * 6.28;
+    scene.add(g);
+  }
+  // unfinished steel-frame buildings
+  const frames = [];
+  for (let n = 0; n < 14; n++) {
+    const s = spot(24, 85, 26); if (!s) continue;
+    const bx = 3 + Math.floor(rand() * 2), floors = 3 + Math.floor(rand() * 5), sp = 6;
+    for (let i = 0; i <= bx; i++) for (let j = 0; j <= 2; j++) frames.push(new THREE.BoxGeometry(0.5, floors * 4, 0.5).translate(i * sp, floors * 2, j * sp));
+    for (let f = 1; f <= floors; f++) for (let i = 0; i <= bx; i++) frames.push(new THREE.BoxGeometry(0.4, 0.5, 2 * sp).translate(i * sp, f * 4, sp));
+    for (let f = 1; f <= floors; f++) for (let j = 0; j <= 2; j++) frames.push(new THREE.BoxGeometry(bx * sp, 0.5, 0.4).translate(bx * sp / 2, f * 4, j * sp));
+    const m = new THREE.Matrix4().makeRotationY(s.h).setPosition(s.x, s.y, s.z);
+    for (let k = frames.length - 1; k >= 0 && !frames[k].userData.placed; k--) { frames[k].applyMatrix4(m); frames[k].userData.placed = true; }
+  }
+  if (frames.length) scene.add(new THREE.Mesh(mergeGeometries(frames), rust));
+  // dirt mounds and pipe stacks
+  const mounds = scatter(ctx, 120, [-1, 1], RAIL + 6, RAIL + 60);
+  instance(scene, new THREE.ConeGeometry(4, 3, 7).translate(0, 1.2, 0), new THREE.MeshLambertMaterial({ color: '#9a7652', flatShading: true }), mounds, () => ({ scale: 0.6 + rand() * 1.4, rot: rand() * 6 }));
+  const pipes = scatter(ctx, 50, [-1, 1], RAIL + 4, RAIL + 30);
+  instance(scene, mergeGeometries([0, 1, 2].map((k) => new THREE.CylinderGeometry(0.6, 0.6, 7, 10).rotateZ(Math.PI / 2).translate(0, 0.6 + (k === 2 ? 1 : 0), k === 2 ? 0.6 : k * 1.2 - 0.6))), new THREE.MeshLambertMaterial({ color: '#7a8a96' }), pipes, () => ({ rot: rand() * 6 }));
+  void box;
+}
+
+// ---------- ATLANTIS
+function atlantisDecor(ctx) {
+  const { scene, track, rand, center, box } = ctx;
+  const stone = new THREE.MeshLambertMaterial({ color: '#c8bca0', flatShading: true });
+  const gold = new THREE.MeshLambertMaterial({ color: '#e0b850', flatShading: true });
+  // temples + broken columns along the seabed (left side rises gently)
+  const temples = scatter(ctx, 26, [-1], RAIL + 14, RAIL + 70);
+  for (const t of temples) {
+    const g = new THREE.Group(), w = 8 + rand() * 6;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w + 2, 1.2, w + 2), stone); base.position.y = 0.6; g.add(base);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      if ((i > 0 && i < 3) && (j > 0 && j < 3)) continue;
+      if (rand() < 0.25) continue; // missing columns
+      const h = rand() < 0.3 ? 2 + rand() * 3 : 7;
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, h, 8), stone);
+      c.position.set(-w / 2 + (i * w) / 3, 1.2 + h / 2, -w / 2 + (j * w) / 3); g.add(c);
+    }
+    if (rand() < 0.6) { const dome = new THREE.Mesh(new THREE.SphereGeometry(w * 0.45, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), gold); dome.position.y = 8.2; g.add(dome); }
+    g.position.set(t.x, t.y, t.z); g.rotation.set((rand() - 0.5) * 0.12, rand() * 6.28, (rand() - 0.5) * 0.12);
+    scene.add(g);
+  }
+  const cols = scatter(ctx, 160, [-1, 1], RAIL + 3, RAIL + 30, (i, side, off) => side < 0 || off < RAIL + 6);
+  instance(scene, new THREE.CylinderGeometry(0.45, 0.55, 5, 8).translate(0, 2.5, 0), stone, cols, () => ({ sy: 0.3 + rand() * 1.1, tilt: (rand() - 0.5) * 0.5, rot: rand() * 6 }));
+  // coral
+  const coral = scatter(ctx, 700, [-1], RAIL + 3, RAIL + 60);
+  const cc = ['#ff6a8a', '#ff9a3c', '#b46cff', '#ffd23c', '#3ad8e8', '#ff4f6a'];
+  instance(scene, mergeGeometries([new THREE.ConeGeometry(0.5, 2.2, 5).translate(0, 1.1, 0), new THREE.ConeGeometry(0.35, 1.6, 5).translate(0.6, 0.8, 0.2), new THREE.SphereGeometry(0.45, 6, 4).translate(-0.5, 0.4, 0)]),
+    new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true }), coral, (it, n, c) => { c.set(cc[n % cc.length]); return { scale: 0.6 + rand() * 1.3, rot: rand() * 6, color: true }; });
+  // kelp forests that sway
+  for (let gidx = 0; gidx < 6; gidx++) {
+    const kelp = scatter(ctx, 70, [-1, 1], RAIL + 3, RAIL + 45, (i, side, off) => side < 0 || off < RAIL + 8);
+    const m = instance(scene, new THREE.BoxGeometry(0.35, 9, 0.08).translate(0, 4.5, 0), new THREE.MeshLambertMaterial({ color: '#2a8a5a', side: THREE.DoubleSide }), kelp, () => ({ sy: 0.6 + rand() * 1.2, rot: rand() * 6 }));
+    const base = [], mx = new THREE.Matrix4();
+    for (let n = 0; n < m.count; n++) { m.getMatrixAt(n, mx); base.push(mx.clone()); }
+    const sway = new THREE.Matrix4(), ph = gidx * 1.3;
+    ctx.updates.push((t) => { for (let n = 0; n < base.length; n++) { sway.makeRotationZ(Math.sin(t * 1.1 + ph + n * 0.3) * 0.12); m.setMatrixAt(n, mx.multiplyMatrices(base[n], sway)); } m.instanceMatrix.needsUpdate = true; });
+  }
+  // sunbeams from the surface
+  const beamMat = new THREE.MeshBasicMaterial({ color: '#bff8ff', transparent: true, opacity: 0.06, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  for (let n = 0; n < 40; n++) {
+    const i = Math.floor(rand() * track.N), p = track.P[i];
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(3 + rand() * 4, 10 + rand() * 6, 120, 8, 1, true), beamMat);
+    b.position.set(p.x + (rand() - 0.5) * 120, p.y + 50, p.z + (rand() - 0.5) * 120); b.rotation.z = 0.15;
+    scene.add(b);
+  }
+  // rising bubbles around the course
+  const N = 1400, pos = new Float32Array(N * 3), speed = new Float32Array(N);
+  for (let n = 0; n < N; n++) {
+    const p = track.P[Math.floor(rand() * track.N)];
+    pos[n * 3] = p.x + (rand() - 0.5) * 70; pos[n * 3 + 1] = p.y + rand() * 30 - 5; pos[n * 3 + 2] = p.z + (rand() - 0.5) * 70; speed[n] = 0.8 + rand() * 1.6;
+  }
+  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const dot = canvasTex(32, 32, (g2) => { g2.strokeStyle = '#ffffff'; g2.lineWidth = 3; g2.beginPath(); g2.arc(16, 16, 12, 0, 7); g2.stroke(); g2.fillStyle = 'rgba(255,255,255,.25)'; g2.fill(); });
+  const bubbles = new THREE.Points(bg, new THREE.PointsMaterial({ color: '#d8fbff', size: 0.22, map: dot, transparent: true, opacity: 0.55, depthWrite: false, alphaTest: 0.05 }));
+  bubbles.frustumCulled = false;
+  scene.add(bubbles);
+  let last = 0;
+  ctx.updates.push((t) => { const dt = Math.min(0.05, t - last || 0); last = t; for (let n = 0; n < N; n++) { pos[n * 3 + 1] += speed[n] * dt; if (pos[n * 3 + 1] > track.minY + 260) pos[n * 3 + 1] -= 60; } bg.attributes.position.needsUpdate = true; });
+  // far ruined spires (unfogged silhouettes in the deep blue)
+  const spires = [];
+  for (let a = 0; a < 50; a++) {
+    const ang = rand() * 6.28, d = 900 + rand() * 700, h = 60 + rand() * 160;
+    spires.push(new THREE.CylinderGeometry(4 + rand() * 6, 12 + rand() * 8, h, 6).translate(center.x + Math.sin(ang) * d, track.minY - 40 + h / 2, center.z + Math.cos(ang) * d));
+  }
+  scene.add(new THREE.Mesh(mergeGeometries(spires), new THREE.MeshBasicMaterial({ color: '#0d4458', fog: false })));
+  void box;
 }
