@@ -11,6 +11,8 @@ npm run dev
 
 Then open http://localhost:5173/
 
+Play online: https://oniver18.github.io/midnight-pass/
+
 ## Controls
 
 W/↑ accelerate · S/↓ brake · A/D or ←/→ steer · Space drift · N nitro · Q camera · hold Shift look behind · P pause · M music. On phones and tablets, on-screen touch buttons are shown instead.
