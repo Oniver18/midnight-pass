@@ -223,6 +223,14 @@ export class GameAudio {
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     s.connect(f).connect(g).connect(this.master); s.start(t, Math.random()); s.stop(t + dur + 0.05);
   }
+  // menu: soft airy sweep between screens
+  swooshUI() { if (this.ctx) this._noise('bandpass', 600, 2600, 1.2, 0.12, 0.32); }
+  // menu: confirm (bright two-note chord)
+  confirmUI() { if (this.ctx) { this._tone('triangle', 660, 660, 0.12, 0.18); this._tone('triangle', 990, 990, 0.1, 0.22, 0.05); } }
+  // menu: back (short falling tick)
+  backUI() { if (this.ctx) this._tone('triangle', 900, 520, 0.1, 0.12); }
+  // garage/track browse: whoosh + pitched ping
+  carUI() { if (this.ctx) { this._noise('bandpass', 2200, 700, 1.5, 0.12, 0.25); this._tone('sine', 1250, 1500, 0.06, 0.12, 0.04); } }
   click() { if (this.ctx) { this._tone('triangle', 900, 1400, 0.12, 0.06); this._tone('sine', 1800, 1800, 0.05, 0.04, 0.03); } }
   hover() { if (this.ctx) this._tone('sine', 1300, 1650, 0.05, 0.05); }
   // car rushing past you

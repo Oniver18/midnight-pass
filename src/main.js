@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { buildTrack, wrap } from './track.js';
 import { THEMES } from './themes.js';
 import { buildPeople } from './people.js';
-import { SKINS, buildSkinPicker } from './skins.js';
-import { MEDAL_TIMES, UNLOCKS, medalFor, bestTime, ghostFor, isUnlocked, recordFinish } from './progress.js';
+import { SKINS } from './skins.js';
+import { initMenu } from './menu.js';
+import { MEDAL_TIMES, UNLOCKS, medalFor, bestTime, ghostFor, isUnlocked, recordFinish, hasWon } from './progress.js';
 import { buildScenery } from './scenery.js';
 import { Player, AICar, makeCockpit, makeCarMesh } from './cars.js';
 import { GameAudio } from './audio.js';
@@ -40,6 +41,8 @@ const LINES = {
 };
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 let ghostMesh, ghostRun = null, rec = [], recT = 0, lastResult = null;
+let motes, menuMode = 'main', menuT = 0, orbitA = 0.6, flyS = 0, garRot = 0, spinV = 0, popT = 0;
+const tmpW = new THREE.Vector3(), tmpL = new THREE.Vector3();
 let scene, track, sky, sceneryUpdate, people, player, cockpit, body, ais, racers, mapId = null;
 let lastLegend = '';
 let view = 'cockpit', lookBack = false, chaseYaw = 0, paused = false;
@@ -92,6 +95,13 @@ function buildWorld(id) {
     scene.add(g);
     pickups.push({ g, ring, x: p.x, z: p.z, taken: false, base: g.position.y });
   }
+  // drifting motes for the menu backdrop (embers / sea spray / neon dust)
+  const mc = 260, mp = new Float32Array(mc * 3);
+  for (let i = 0; i < mc * 3; i++) mp[i] = (Math.random() - 0.5) * 40;
+  const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.BufferAttribute(mp, 3));
+  motes = new THREE.Points(mg, new THREE.PointsMaterial({ color: { mountain: '#ffb070', beach: '#ffffff', city: '#ff6ad5' }[id], size: 0.09, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }));
+  motes.frustumCulled = false;
+  scene.add(motes);
   ais = AI_CFG.map((c) => new AICar(track, c));
   ais.forEach((a) => scene.add(a.mesh));
   racers = [player, ...ais];
@@ -109,8 +119,8 @@ function buildWorld(id) {
   }
 
 // swap the player's car model + cockpit hood colour
-function applySkin() {
-  const skin = SKINS.find((s) => s.id === skinId) || SKINS[0];
+function applySkin(id = skinId) {
+  const skin = SKINS.find((s) => s.id === id) || SKINS[0];
   if (body) { player.group.remove(body); player.group.remove(cockpit.group); }
   cockpit = makeCockpit(skin.color);
   body = skin.build(); // visible in chase / rear views
@@ -134,7 +144,7 @@ addEventListener('keyup', (e) => { if (map[e.code]) keys[map[e.code]] = false; }
 addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ' && !e.repeat) view = view === 'cockpit' ? 'chase' : 'cockpit';
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') lookBack = true;
-  if (e.code === 'KeyP' && !e.repeat) setPaused(!paused);
+  if ((e.code === 'KeyP' || (e.code === 'Escape' && state !== 'menu')) && !e.repeat) setPaused(!paused);
   if ((e.code === 'KeyN' || e.code === 'KeyE') && !e.repeat) fireNitro();
   if (e.code === 'KeyM' && !e.repeat) toggleMusic();
 });
@@ -192,41 +202,35 @@ function reset() {
   hud.cd.textContent = '';
 }
 
-document.querySelectorAll('.trackBtn').forEach((b) => {
-  b.onclick = () => {
-    audio.init();
-    if (mapId !== b.dataset.map) buildWorld(b.dataset.map);
-    $('menu').classList.add('hidden');
-    reset();
-  };
-});
-function toMenu() {
-  setPaused(false);
-  state = 'menu';
-  audio.silence();
-  music.stop();
-  $('results').classList.add('hidden');
-  $('menu').classList.remove('hidden');
-  hud.cd.textContent = '';
+// park the car on the road behind the grid for the menu backdrop
+function menuPark() {
+  placeGrid();
+  player.reset(track.startS - 22, 0);
+  flyS = track.startS - 30;
 }
-$('pauseMenuBtn').onclick = toMenu;
-const picker = buildSkinPicker($('skins'), skinId, (id) => {
-  skinId = id;
-  try { localStorage.setItem('mp-skin', id); } catch (e) { /* ignore */ }
-  if (player) applySkin();
-}, (id) => (isUnlocked(id) ? null : UNLOCKS[id].label));
-
-// best time + medal shown on each track button
-function refreshTrackButtons() {
-  document.querySelectorAll('.trackBtn').forEach((b) => {
-    const id = b.dataset.map, t = bestTime(id), m = medalFor(id, t);
-    let el = b.querySelector('.best');
-    if (!el) { el = document.createElement('span'); el.className = 'best'; b.appendChild(el); }
-    el.innerHTML = t == null ? `No time yet · gold ${fmt(MEDAL_TIMES[id][0])}` : `<i class="medal ${m || 'none'}"></i>Best ${fmt(t)}`;
+const fadeEl = $('fade');
+function fadeThrough(fn) {
+  return new Promise((res) => {
+    fadeEl.classList.add('on');
+    setTimeout(() => { fn(); requestAnimationFrame(() => requestAnimationFrame(() => { fadeEl.classList.remove('on'); res(); })); }, 230);
   });
 }
-refreshTrackButtons();
-$('resultsMenuBtn').onclick = toMenu;
+function toMenu(screen = 'main') {
+  fadeThrough(() => {
+    setPaused(false);
+    state = 'menu';
+    audio.silence();
+    $('results').classList.add('hidden');
+    hud.cd.textContent = '';
+    ghostMesh.visible = false; flames.visible = false;
+    for (const b of Object.values(bubbles)) b.clear();
+    menuPark();
+    music.play(mapId); music.level(0.55);
+    menu.open(screen);
+  });
+}
+$('pauseMenuBtn').onclick = () => toMenu('main');
+$('resultsMenuBtn').onclick = () => toMenu('track');
 $('restartBtn').onclick = () => { audio.init(); reset(); };
 
 function fireNitro() {
@@ -245,7 +249,7 @@ function setPaused(p) {
 }
 $('resumeBtn').onclick = () => setPaused(false);
 $('pauseRestartBtn').onclick = () => { setPaused(false); reset(); };
-function toggleMusic() { const on = music.toggle(); $('musicBtn').textContent = `MUSIC: ${on ? 'ON' : 'OFF'}`; }
+function toggleMusic() { const on = music.toggle(); if (state === 'menu') music.level(0.55); $('musicBtn').textContent = `MUSIC: ${on ? 'ON' : 'OFF'}`; }
 $('musicBtn').textContent = `MUSIC: ${music.enabled ? 'ON' : 'OFF'}`;
 $('musicBtn').onclick = toggleMusic;
 // menu sounds: tick on hover, click on press (not the on-screen driving buttons)
@@ -308,8 +312,9 @@ function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 1 / 30);
   document.body.classList.toggle('playing', state !== 'menu' && !paused && $('results').classList.contains('hidden'));
+  if (motes) motes.visible = state === 'menu';
   if (!paused) {
-    if (state !== 'menu') update(dt);
+    if (state !== 'menu') update(dt); else menuCam(dt);
     const t = performance.now() / 1000;
     sceneryUpdate(t);
     body.userData.animate?.(t, player.speed);
@@ -405,8 +410,6 @@ function update(dt) {
     music.level(0.35); audio.roar(won ? 1.2 : 0.7);
     if (won) { confetti(); flash('VICTORY!'); }
     lastResult = recordFinish(mapId, player.time, place, rec);
-    if (lastResult.unlocked.length) picker.refresh();
-    refreshTrackButtons();
   }
   if (state === 'finished' && finishTimer > 0 && (finishTimer -= dt) <= 0) showResults();
 
@@ -493,7 +496,94 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-buildWorld('mountain');
+// ---------- settings (persisted)
+const settings = { volume: '0.7', camera: 'cockpit', quality: 'high' };
+try { Object.assign(settings, JSON.parse(localStorage.getItem('mp-settings') || '{}')); } catch (e) { /* defaults */ }
+function applySettings() {
+  if (audio.master) audio.master.gain.value = 0.55 * (+settings.volume / 0.7);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, settings.quality === 'low' ? 0.85 : isTouch ? 1.25 : 1.5));
+  renderer.setSize(innerWidth, innerHeight);
+}
+applySettings();
+
+// ---------- menu camera: orbit the parked car, garage turntable, track fly-over
+function menuCam(dt) {
+  menuT += dt;
+  const portrait = innerHeight > innerWidth * 1.05;
+  cockpit.group.visible = false; body.visible = true; flames.visible = false; ghostMesh.visible = false;
+  const mpos = motes.geometry.attributes.position;
+  for (let i = 0; i < mpos.count; i++) { let y = mpos.getY(i) + dt * 0.35; if (y > 12) y = -4; mpos.setY(i, y); }
+  mpos.needsUpdate = true;
+  motes.position.set(player.x, player.y, player.z);
+  popT = Math.max(0, popT - dt);
+  body.scale.setScalar(1 - Math.sin(Math.min(1, popT / 0.28) * Math.PI) * 0.12);
+  player.group.updateMatrixWorld();
+  let fov;
+  if (menuMode === 'track') { // cinematic fly-over along the real track
+    flyS += dt * 15;
+    if (flyS > track.startS + 700) flyS = track.startS - 30;
+    const i = track.idxAt(flyS), R = track.R[i], sway = Math.sin(menuT * 0.35) * 4 - 8;
+    const p = track.pointAt(flyS, 0), q = track.pointAt(flyS + 45, 0);
+    tmpW.set(p.x + R.x * sway, p.y + 6.5 + Math.sin(menuT * 0.25) * 1.5, p.z + R.z * sway);
+    camera.position.copy(player.group.worldToLocal(tmpW));
+    camera.lookAt(tmpW.set(q.x, q.y + 1.2, q.z));
+    fov = portrait ? 75 : 58;
+  } else {
+    const garage = menuMode === 'garage';
+    if (garage) { spinV *= Math.exp(-dt * 4); garRot += dt * (0.45 + spinV); body.rotation.y = garRot; }
+    else { orbitA += dt * 0.09; body.rotation.y += wrap(0 - body.rotation.y) * Math.min(1, dt * 3); garRot = body.rotation.y; }
+    const short = !portrait && innerHeight < 540; // landscape phones: lift the car above the info panel
+    const a = garage ? 0.85 : orbitA, R = garage ? (portrait ? 9.5 : short ? 8 : 6.6) : (portrait ? 11 : 8.2), h = garage ? 1.5 : 2.3;
+    camera.position.set(Math.sin(a) * R, h + Math.sin(menuT * 0.35) * 0.12, Math.cos(a) * R);
+    tmpL.set(0, garage ? (portrait ? -0.9 : short ? -0.9 : 0.15) : (portrait ? -1.9 : 0.8), 0);
+    if (!garage && !portrait) { // frame the car to the right of the menu
+      const fx = -camera.position.x, fz = -camera.position.z, n = Math.hypot(fx, fz);
+      tmpL.x += (fz / n) * 2.4; tmpL.z -= (fx / n) * 2.4;
+    }
+    camera.lookAt(player.group.localToWorld(tmpL));
+    fov = garage ? (portrait ? 58 : 44) : (portrait ? 62 : 50);
+  }
+  camera.fov += (fov - camera.fov) * Math.min(1, dt * 4);
+  camera.updateProjectionMatrix();
+}
+
+let savedMap = 'mountain';
+try { savedMap = localStorage.getItem('mp-map') || 'mountain'; } catch (e) { /* default */ }
+buildWorld(THEMES[savedMap] ? savedMap : 'mountain');
+menuPark();
+camera.fov = 50;
+
+const TRACKS = [
+  { id: 'mountain', title: 'Mountain High', accent: '#ff8a5a', desc: 'A sunset descent through the pines, with cliff-edge hairpins and a broken bridge for the brave.' },
+  { id: 'beach', title: "Pirate's Pass", accent: '#ffd56a', desc: 'A sun-soaked coastal run past the pirate bay, with sandy shortcuts cutting through the palms.' },
+  { id: 'city', title: 'Midnight Drifters', accent: '#2ef2ff', desc: 'Neon streets after dark: fast sweepers, tight corners and a bus jump if you dare.' },
+];
+const menu = initMenu({
+  isTouch, audio, fmt, skins: SKINS, tracks: TRACKS,
+  carStats: (() => { let v = 0, t = 0; while (v < 27.78) { v += (17 * (1 - v / 62) + 2.5) * 0.005; t += 0.005; } return { top: Math.round(62 * 3.6), nitroTop: Math.round(62 * 1.2 * 3.6), zeroTo100: t }; })(),
+  getSkin: () => skinId,
+  lockLabel: (id) => (isUnlocked(id) ? null : UNLOCKS[id].label),
+  previewSkin(id, dir = 0) { applySkin(id); if (menuMode === 'garage') { body.rotation.y = garRot; spinV = dir * 5; popT = 0.28; } },
+  commitSkin(id) { skinId = id; try { localStorage.setItem('mp-skin', id); } catch (e) { /* ignore */ } applySkin(); },
+  getMap: () => mapId,
+  previewTrack: (id) => fadeThrough(() => { buildWorld(id); menuPark(); music.play(id); music.level(0.55); }),
+  startRace() {
+    try { localStorage.setItem('mp-map', mapId); } catch (e) { /* ignore */ }
+    fadeThrough(() => { menu.close(); body.scale.setScalar(1); body.rotation.y = 0; view = settings.camera; camera.fov = 72; reset(); });
+  },
+  records: () => TRACKS.map((t) => { const b = bestTime(t.id); return { id: t.id, title: t.title, best: b, medal: medalFor(t.id, b), targets: MEDAL_TIMES[t.id], won: hasWon(t.id) }; }),
+  settings: {
+    get: (k) => (k === 'music' ? (music.enabled ? 'on' : 'off') : settings[k]),
+    set(k, v) {
+      if (k === 'music') { if ((v === 'on') !== music.enabled) toggleMusic(); return; }
+      settings[k] = v;
+      try { localStorage.setItem('mp-settings', JSON.stringify(settings)); } catch (e) { /* ignore */ }
+      applySettings();
+    },
+  },
+  setMode(m) { if (m === 'garage' && menuMode !== 'garage') garRot = body.rotation.y; menuMode = m; },
+  onStart() { audio.init(); applySettings(); music.play(mapId); music.level(0.55); },
+});
 frame();
 // test hook: advance simulation deterministically
 Object.defineProperty(window, '__g', { get: () => ({ player, track, ais }) });

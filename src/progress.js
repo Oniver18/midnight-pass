@@ -16,6 +16,7 @@ export const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(
 export const medalFor = (map, t) => { const m = MEDAL_TIMES[map]; return t == null ? null : t <= m[0] ? 'gold' : t <= m[1] ? 'silver' : t <= m[2] ? 'bronze' : null; };
 export const bestTime = (map) => data.best[map] ?? null;
 export const ghostFor = (map) => data.ghost[map] || null;
+export const hasWon = (map) => !!data.wins[map];
 export const isUnlocked = (skinId) => !UNLOCKS[skinId] || !!data.wins[UNLOCKS[skinId].map];
 
 // record a finished race; returns what changed for the results screen
