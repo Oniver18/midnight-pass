@@ -82,7 +82,7 @@ export class GameAudio {
     this.wind = loopNoise('lowpass', 600, 0.7);
     this.crowd = loopNoise('bandpass', 1100, 0.6); // roar of the crowd near the barriers
     this.slipHum = loopNoise('bandpass', 380, 4); // airy hum while tucked in a slipstream
-    this.gear = 0; this.liftT = 0; this.wasThrottle = false; this.gust = 0; this.shifted = false;
+    this.gear = 0; this.liftT = 0; this.wasThrottle = false; this.rev = 950; this.limT = 0; this.limiter = false; this.gust = 0; this.shifted = false;
     this.vol = 1; this.fading = false;
   }
 
@@ -99,7 +99,19 @@ export class GameAudio {
     this.vol = this.fading ? Math.max(0, this.vol - dt * 0.5) : 1; // fade car sounds after the finish
     const vol = this.vol, ctx = this.ctx, t = ctx.currentTime, k = 0.04;
     const { rpm, g } = this.rpm(p.speed);
-    const r = rpm + (throttle && Math.abs(p.speed) < 1 ? 1600 : 0);
+    // standing still: free-revving engine with inertia and a bouncing rev limiter
+    const still = Math.abs(p.speed) < 1.5;
+    this.limiter = false;
+    if (still) {
+      this.rev += (throttle ? (this.rev < 6000 ? 9000 : 4500) : -3800) * dt;
+      this.rev = Math.max(950, Math.min(7000, this.rev));
+      if (throttle && this.rev > 6750) { // limiter: cut and bounce ~12 times a second
+        this.limT += dt;
+        this.limiter = Math.sin(this.limT * Math.PI * 24) > 0;
+        if (this.limiter) this.rev = 6350;
+      } else this.limT = 0;
+    } else this.rev = rpm;
+    const r = this.rev;
     // wind buffeting: a wandering random value that roughens level, tone and pitch as speed rises
     const v = Math.abs(p.speed), windAmt = Math.min(1, v / 55);
     this.gust += (Math.random() - 0.5) * dt * 9 - this.gust * dt * 2.5;
@@ -108,17 +120,18 @@ export class GameAudio {
     this.eOsc.frequency.setTargetAtTime(fc, t, k);
     this.eFilter.frequency.setTargetAtTime((200 + r * (throttle ? 0.3 : 0.14)) * (1 + gust * 0.15), t, k);
     this.grit.gain.setTargetAtTime(throttle ? 0.55 : 0.25, t, 0.05);
-    const level = (throttle ? 0.3 : 0.17) * vol * (1 - Math.abs(gust) * 0.15);
+    const level = (throttle ? 0.3 : 0.17) * vol * (1 - Math.abs(gust) * 0.15) * (this.limiter ? 0.35 : 1);
     if (g > this.gear && throttle) { // upshift: brief torque cut
       this.eGain.gain.cancelScheduledValues(t);
       this.eGain.gain.setTargetAtTime(level * 0.35, t, 0.015);
       this.eGain.gain.setTargetAtTime(level, t + 0.09, 0.05);
       this.shifted = true;
-    } else this.eGain.gain.setTargetAtTime(level, t, 0.08);
+    } else this.eGain.gain.setTargetAtTime(level, t, this.limiter || this.limT ? 0.008 : 0.08);
     this.gear = g;
 
     // exhaust burble after lifting off, and a soft whump on upshifts
-    if (this.wasThrottle && !throttle && rpm > 3000) this.liftT = 1.4;
+    if (this.wasThrottle && !throttle && r > 3000) this.liftT = still ? 0.6 + (r - 3000) / 5000 : 1.4;
+    if (this.limiter && Math.random() < dt * 9) this.pop(0.18, vol); // limiter crackle
     this.wasThrottle = throttle;
     if (this.shifted) { this.shifted = false; this.pop(0.22, vol, 0.03); } // one soft whump per upshift
     if (this.liftT > 0) {

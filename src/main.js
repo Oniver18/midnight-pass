@@ -179,7 +179,7 @@ if (isTouch) {
 
 // ---------- HUD
 const $ = (id) => document.getElementById(id);
-const hud = { pos: $('pos'), time: $('time'), speed: $('speed'), slip: $('slip'), cd: $('countdown'), progress: $('progress'), rear: $('rear'), delta: $('delta'), nitro: $('nitro'), msg: $('msg') };
+const hud = { pos: $('pos'), time: $('time'), speed: $('speed'), slip: $('slip'), cd: $('countdown'), progress: $('progress'), rear: $('rear'), delta: $('delta'), nitro: $('nitro'), msg: $('msg'), rev: $('rev'), revFill: $('revFill') };
 let dots = [];
 const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n] || 'th');
 const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
@@ -196,7 +196,7 @@ function reset() {
   nitro = 0; boostT = 0; airT = 0; won = false; spin = 0;
   pickups.forEach((p) => { p.taken = false; p.g.visible = true; });
   for (const a of ais) { a.wasAhead = a.s > player.s; a.cool = 0; if (!bubbles[a.name]) { const b = makeBubble(a.color), say = b.say, pitch = a.name === 'VIPER' ? 1.35 : 0.9; b.say = (txt, secs) => { audio.blip(pitch); say(txt, secs); }; bubbles[a.name] = b; } bubbles[a.name].clear(); }
-  countdown = 3.999; lastBeep = 4;
+  countdown = 3.999; lastBeep = 4; player.launch = 0;
   state = 'countdown';
   $('results').classList.add('hidden');
   hud.cd.textContent = '';
@@ -329,7 +329,13 @@ function update(dt) {
     countdown -= dt;
     const n = Math.ceil(countdown);
     if (n < lastBeep) { lastBeep = n; if (n > 0) { audio.beep(440); hud.cd.textContent = n; } }
-    if (countdown <= 0) { state = 'racing'; audio.beep(880, 0.45); audio.roar(0.8); hud.cd.textContent = 'GO!'; setTimeout(() => { if (state === 'racing') hud.cd.textContent = ''; }, 900); }
+    if (countdown <= 0) {
+      const rv = audio.rev || 0; // launch: revs in the green zone give a boost, the limiter gives wheelspin
+      if (audio.limT > 0 || rv > 6500) { player.launch = 2; flash('WHEELSPIN!'); }
+      else if (rv >= 4800) { player.launch = 7.5; flash('PERFECT LAUNCH!'); }
+      else if (false) { player.launch = 2; flash('WHEELSPIN!'); }
+      hud.rev.classList.remove('show');
+      state = 'racing'; audio.beep(880, 0.45); audio.roar(0.8); hud.cd.textContent = 'GO!'; setTimeout(() => { if (state === 'racing') hud.cd.textContent = ''; }, 900); }
   }
   const racing = state === 'racing' || state === 'finished';
   if (racing) raceTime += dt;
@@ -345,7 +351,18 @@ function update(dt) {
   const boost = boostT > 0 ? 1 : 0;
   boostT = Math.max(0, boostT - dt);
   player.update(dt, inp, slips[0], !racing, boost);
-  flames.visible = !!boost && (view !== 'cockpit' || lookBack);
+  if (player.launch && racing) { player.speed = Math.max(player.speed, player.launch); player.launch = 0; }
+  // countdown revving: car rocks on its springs, rev meter + exhaust flashes on the limiter
+  const revAmt = state === 'countdown' ? Math.max(0, ((audio.rev || 950) - 950) / 6050) : 0;
+  player.group.rotation.z = revAmt ? Math.sin(performance.now() / 1000 * 38) * 0.006 * revAmt - revAmt * 0.01 : 0;
+  if (state === 'countdown') {
+    if (!player.launch) player.group.rotation.x = -revAmt * 0.025; // nose lifts under torque
+    hud.rev.classList.add('show');
+    hud.revFill.style.width = `${Math.round(revAmt * 100)}%`;
+    hud.rev.classList.toggle('green', (audio.rev || 0) >= 4800 && (audio.rev || 0) <= 6500);
+    hud.rev.classList.toggle('red', !!audio.limiter);
+  }
+  flames.visible = (!!boost || (state === 'countdown' && audio.limiter)) && (view !== 'cockpit' || lookBack);
   flames.scale.setScalar(0.85 + Math.random() * 0.3);
   if (racing) ais.forEach((a, i) => a.update(dt, racers, player, slips[i + 1]));
   else ais.forEach((a) => a.place());
@@ -440,7 +457,7 @@ function update(dt) {
   camera.updateProjectionMatrix();
   shake = Math.max(0, shake - dt * 2.5);
   const tm = performance.now() / 1000;
-  const amp = (v / 62) * 0.006 + Math.max(0, v - 48) / 14 * 0.012 + boost * 0.01 + (player.offroad ? 0.025 * Math.min(1, v / 15) : 0) + shake * 0.06;
+  const amp = revAmt * 0.006 + (audio.limiter ? 0.004 : 0) + (v / 62) * 0.006 + Math.max(0, v - 48) / 14 * 0.012 + boost * 0.01 + (player.offroad ? 0.025 * Math.min(1, v / 15) : 0) + shake * 0.06;
   fx.update(dt, Math.min(1, Math.max(0, (v - 42) / 20) * 0.8 + boost * 0.5));
   const sx = Math.sin(tm * 37) * amp, sy = Math.sin(tm * 43 + 1) * amp;
   const spinning = won && state === 'finished';
@@ -466,9 +483,9 @@ function update(dt) {
   }
   hud.rear.style.opacity = lookBack ? 1 : 0;
   cockpit.wheel.rotation.z = -player.steer * 1.9;
-  cockpit.needle.rotation.z = 0.75 * Math.PI - Math.min(1, (v * 3.6) / 260) * 1.5 * Math.PI;
+  cockpit.needle.rotation.z = 0.75 * Math.PI - (state === 'countdown' ? revAmt * 0.9 : Math.min(1, (v * 3.6) / 260)) * 1.5 * Math.PI;
 
-  audio.update(player, !!inp.up, ais, dt, people.cheer || 0, racing ? slips[0] : 0);
+  audio.update(player, state === 'countdown' ? !!keys.up : !!inp.up, ais, dt, people.cheer || 0, racing ? slips[0] : 0);
   for (const a of ais) bubbles[a.name].update(a.mesh, camera);
   hud.nitro.innerHTML = `NITRO <b>${'<i class="on"></i>'.repeat(nitro)}${'<i></i>'.repeat(3 - nitro)}</b>`;
   hud.nitro.classList.toggle('firing', boost > 0);
