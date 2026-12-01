@@ -173,11 +173,7 @@ export class Player {
     const onPath = zone && t.pathInfo(zone, this.x, this.z).d < zone.w + 0.5;
     this.offroad = Math.abs(this.lat) > HW + 0.2 && !onPath;
     const lim = RAIL - 1.0;
-    if (!zone && this.wasOut && Math.abs(this.lat) > lim) { // ran off the end of a shortcut area into the barrier
-      this.x = this.px; this.z = this.pz;
-      this.impact = Math.abs(this.speed) * 0.5; this.speed *= 0.4;
-      const back = t.project(this.x, this.z, this.idx);
-      this.idx = back.i; this.s = back.s; this.lat = back.lat;
+    if (false) { /* (old snap-back removed: it could trap the car) */
     } else if (zone && Math.abs(this.lat) > lim && t.pathInfo(zone, this.x, this.z).d < zone.edge + 2.5) {
       const pi = t.pathInfo(zone, this.x, this.z);
       const edge = zone.edge; // bridge rails / alley walls, or loose ground either side of the path

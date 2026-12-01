@@ -244,6 +244,13 @@ export class GameAudio {
   backUI() { if (this.ctx) this._tone('triangle', 900, 520, 0.1, 0.12); }
   // garage/track browse: whoosh + pitched ping
   carUI() { if (this.ctx) { this._noise('bandpass', 2200, 700, 1.5, 0.12, 0.25); this._tone('sine', 1250, 1500, 0.06, 0.12, 0.04); } }
+  // obstacle smash: chunky thud + crunch + a few mid clatters
+  smash() {
+    if (!this.ctx) return;
+    this._tone('sine', 150, 55, 0.45, 0.25);
+    this._noise('lowpass', 1500, 300, 0.8, 0.4, 0.28);
+    for (let i = 0; i < 3; i++) this._noise('bandpass', 700 + Math.random() * 600, 450, 3, 0.12, 0.09, 0.06 + i * 0.07);
+  }
   click() { if (this.ctx) { this._tone('triangle', 900, 1400, 0.12, 0.06); this._tone('sine', 1800, 1800, 0.05, 0.04, 0.03); } }
   hover() { if (this.ctx) this._tone('sine', 1300, 1650, 0.05, 0.05); }
   // car rushing past you

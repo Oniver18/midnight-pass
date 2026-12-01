@@ -235,9 +235,9 @@ export function initMenu(api) {
     const li = (k, v) => `<li><b>${k}</b><span>${v}</span></li>`;
     const controls = api.isTouch
       ? [['GAS / BRAKE', 'Right-hand pedals'], ['◀ ▶', 'Steer'], ['DRIFT', 'Handbrake slide'], ['NITRO', 'Fire a boost charge'], ['CAM', 'Cockpit / chase camera'], ['REAR', 'Hold to look behind'], ['II', 'Pause']]
-      : [['W / ↑', 'Accelerate'], ['S / ↓', 'Brake / reverse'], ['A D / ← →', 'Steer'], ['Space', 'Handbrake drift'], ['N', 'Fire nitro'], ['Q', 'Cockpit / chase camera'], ['Shift', 'Hold to look behind'], ['P', 'Pause'], ['M', 'Music on / off']];
+      : [['W / ↑', 'Accelerate'], ['S / ↓', 'Brake / reverse'], ['A D / ← →', 'Steer'], ['Space', 'Handbrake drift'], ['N', 'Fire nitro'], ['Q', 'Cockpit / chase camera'], ['Shift', 'Hold to look behind'], ['R', 'Reset onto the road'], ['P', 'Pause'], ['M', 'Music on / off']];
     const tips = [['Slipstream', 'Tuck in behind a rival for up to 5% extra speed.'], ['Nitro', 'Collect glowing canisters on the road. Hold up to three.'],
-      ['Shortcuts', 'Look for the SHORTCUT signs. Jumps need speed.'], ['Ghost', 'Race a replay of your best run. Watch the timer split.'],
+      ['Shortcuts', 'Follow the glowing arrows and markers. Jumps need speed: hit the boost pad first.'], ['Boost pads', 'Drive over the glowing chevron pads for a free burst of speed.'], ['Obstacles', 'Smash through crates and cones. It costs no speed and charges nitro.'], ['Ghost', 'Race a replay of your best run. Watch the timer split.'],
       ['Medals', 'Beat the gold, silver or bronze time on each track.'], ['Unlocks', "Win Pirate's Pass and Midnight Drifters for new cars."]];
     $('howList').innerHTML = `<div><h5>CONTROLS</h5><ul>${controls.map(([k, v]) => li(k, v)).join('')}</ul></div><div><h5>TIPS</h5><ul>${tips.map(([k, v]) => li(k, v)).join('')}</ul></div>`;
   }

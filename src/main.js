@@ -30,6 +30,7 @@ const AI_CFG = [
 let skinId = 'classic';
 try { skinId = localStorage.getItem('mp-skin') || 'classic'; } catch (e) { /* storage unavailable */ }
 if (!isUnlocked(skinId)) skinId = 'classic';
+let pads = [], debris = [], stuckT = 0, resetReq = false;
 let obstacles = [], driftCharge = 0, raceStats = { pickups: 0, drift: 0, near: 0 }, raceUnlocks = [], clearedJumps = new Set(), slowMo = false;
 let fx, flames, pickups = [], nitro = 0, boostT = 0, airT = 0, won = false, spin = 0, msgT = 0;
 const bubbles = {};
@@ -124,6 +125,26 @@ function buildWorld(id) {
       obstacles.push({ m, home: m.position.clone(), rot: m.rotation.y, base: y, pen, vel: new THREE.Vector3(), spin: 0, hit: false });
     }
   }
+  // boost pads: on fast straights, and in front of every jump so you can make it
+  pads = [];
+  const padTex = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d');
+    g.fillStyle = '#062a3a'; g.fillRect(0, 0, 64, 128); g.fillStyle = '#2ef2ff';
+    for (let y = 0; y < 128; y += 32) { g.beginPath(); g.moveTo(8, y + 26); g.lineTo(32, y + 6); g.lineTo(56, y + 26); g.lineTo(56, y + 32); g.lineTo(32, y + 14); g.lineTo(8, y + 32); g.fill(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 1.5); return t; })();
+  const padMat = new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+  const addPad = (x, y, z, h) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 6).rotateX(-Math.PI / 2), padMat); m.position.set(x, y + 0.05, z); m.rotation.y = h; scene.add(m); pads.push({ m, x, z, h, cool: 0 }); };
+  for (let s = track.startS + 420, k = 0; s < track.finishS - 200; s += 520, k++) {
+    let ss = s; for (let t2 = 0; t2 < 30 && Math.abs(track.K[track.idxAt(ss)]) > 0.0025; t2++) ss += 8;
+    if (track.shortcuts.some((c) => ss > c.sa - 30 && ss < c.sb + 10)) continue;
+    const lat = ((k % 3) - 1) * 2.6, p = track.pointAt(ss, lat);
+    addPad(p.x, track.groundY(ss, lat), p.z, track.headingAt(ss));
+  }
+  for (const c of track.shortcuts) { // one on each shortcut, just before the jump if it has one
+    const a2 = c.jump ? c.jump.r0 - 22 : c.len * 0.35;
+    let k = 1; while (k < c.cum.length - 1 && c.cum[k] < a2) k++;
+    const p0 = c.pts[k - 1], p1 = c.pts[k];
+    addPad(p0.x, p0.y + 0.14, p0.z, Math.atan2(p1.x - p0.x, p1.z - p0.z));
+  }
   ais = AI_CFG.map((c) => new AICar(track, c));
   ais.forEach((a) => scene.add(a.mesh));
   racers = [player, ...ais];
@@ -169,6 +190,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') lookBack = true;
   if ((e.code === 'KeyP' || (e.code === 'Escape' && state !== 'menu')) && !e.repeat) setPaused(!paused);
   if ((e.code === 'KeyN' || e.code === 'KeyE') && !e.repeat) fireNitro();
+  if (e.code === 'KeyR' && !e.repeat && state === 'racing') resetReq = true;
   if (e.code === 'KeyM' && !e.repeat) toggleMusic();
 });
 addEventListener('keyup', (e) => { if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') lookBack = false; });
@@ -218,7 +240,9 @@ function reset() {
   rec = []; recT = 0; ghostRun = ghostFor(mapId); ghostMesh.visible = false; lastResult = null;
   nitro = 0; boostT = 0; airT = 0; won = false; spin = 0;
   driftCharge = 0; raceStats = { pickups: 0, drift: 0, near: 0 }; raceUnlocks = []; clearedJumps = new Set(); slowMo = false;
-  for (const o of obstacles) { o.hit = false; o.m.position.copy(o.home); o.m.rotation.set(0, o.rot, 0); }
+  for (const o of obstacles) { o.hit = false; o.m.visible = true; o.m.position.copy(o.home); o.m.rotation.set(0, o.rot, 0); }
+  for (const d of debris) { scene.remove(d.m); d.m.geometry.dispose(); }
+  debris = []; stuckT = 0;
   pickups.forEach((p) => { p.taken = false; p.g.visible = true; });
   for (const a of ais) { a.wasAhead = a.s > player.s; a.cool = 0; if (!bubbles[a.name]) { const b = makeBubble(a.color), say = b.say, pitch = a.name === 'VIPER' ? 1.35 : 0.9; b.say = (txt, secs) => { audio.blip(pitch); say(txt, secs); }; bubbles[a.name] = b; } bubbles[a.name].clear(); }
   countdown = 3.999; lastBeep = 4; player.launch = 0;
@@ -435,16 +459,43 @@ function update(dt) {
         const rp = r.isPlayer ? player.group.position : r.mesh.position;
         if (Math.abs(rp.x - o.home.x) > 2 || Math.abs(rp.z - o.home.z) > 2 || Math.hypot(rp.x - o.home.x, rp.z - o.home.z) > 1.7 || rp.y > o.base + 1.5) continue;
         const ang = r.isPlayer ? r.velAngle : track.headingAt(r.s), sp = Math.max(8, r.speed);
-        o.hit = true; o.vel.set(Math.sin(ang) * sp * 0.9 + (Math.random() - 0.5) * 6, 4 + sp * 0.12, Math.cos(ang) * sp * 0.9 + (Math.random() - 0.5) * 6); o.spin = (Math.random() - 0.5) * 14;
-        r.speed *= o.pen;
-        if (r.isPlayer) { audio.impact(4); fx.emitSparks(o.home.x, o.base + 0.6, o.home.z, o.vel.x * 0.3, o.vel.z * 0.3, 8); shake = Math.min(1, shake + 0.25); }
+        o.hit = true; o.m.visible = false; // burst into tumbling chunks; no speed lost
+        for (let k = 0; k < 9; k++) {
+          const sz = 0.18 + Math.random() * 0.3, m = new THREE.Mesh(new THREE.BoxGeometry(sz, sz, sz), o.m.material);
+          m.position.set(o.home.x, o.base + 0.5, o.home.z); scene.add(m);
+          debris.push({ m, base: o.base, life: 2.4, spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(18),
+            vel: new THREE.Vector3(Math.sin(ang) * sp * (0.5 + Math.random() * 0.6) + (Math.random() - 0.5) * 9, 3 + Math.random() * 7, Math.cos(ang) * sp * (0.5 + Math.random() * 0.6) + (Math.random() - 0.5) * 9) });
+        }
+        if (r.isPlayer) { audio.smash(); fx.emitSparks(o.home.x, o.base + 0.6, o.home.z, Math.sin(ang) * sp * 0.4, Math.cos(ang) * sp * 0.4, 14); shake = Math.min(1, shake + 0.18); driftCharge = Math.min(0.99, driftCharge + 0.12); }
         break;
       }
-    } else if (o.vel.lengthSq() > 0.01) {
-      o.vel.y -= 20 * dt; o.m.position.addScaledVector(o.vel, dt); o.m.rotation.x += o.spin * dt; o.m.rotation.z += o.spin * 0.6 * dt;
-      if (o.m.position.y < o.base && o.vel.y < 0) { o.m.position.y = o.base; o.vel.multiplyScalar(0.45); o.vel.y = -o.vel.y * 0.3; o.spin *= 0.5; if (o.vel.length() < 1) o.vel.set(0, 0, 0); }
     }
   }
+  for (const d of debris) { // chunks bounce, settle and fade out
+    if (d.life <= 0) continue;
+    d.life -= dt; d.vel.y -= 20 * dt; d.m.position.addScaledVector(d.vel, dt);
+    d.m.rotation.x += d.spin.x * dt; d.m.rotation.y += d.spin.y * dt; d.m.rotation.z += d.spin.z * dt;
+    if (d.m.position.y < d.base + 0.1 && d.vel.y < 0) { d.m.position.y = d.base + 0.1; d.vel.multiplyScalar(0.5); d.vel.y = -d.vel.y * 0.4; d.spin.multiplyScalar(0.6); }
+    if (d.life < 0.6) d.m.scale.setScalar(Math.max(0.01, d.life / 0.6));
+    if (d.life <= 0) d.m.visible = false;
+  }
+
+  // boost pads: free burst of speed
+  for (const p of pads) {
+    p.cool -= dt;
+    if (p.cool > 0 || !racing || player.finished) continue;
+    const dx = player.x - p.x, dz = player.z - p.z, along = dx * Math.sin(p.h) + dz * Math.cos(p.h), side = dx * Math.cos(p.h) - dz * Math.sin(p.h);
+    if (Math.abs(along) < 3.2 && Math.abs(side) < 2 && Math.abs(player.y - p.m.position.y) < 1.5) { p.cool = 1.2; boostT = Math.max(boostT, 1.5); player.speed = Math.max(player.speed, 30); audio.whoosh(); flash('BOOST!'); }
+  }
+  if (pads[0]) pads[0].m.material.map.offset.y -= dt * 1.6;
+
+  // never stay stuck: auto-recover after a few seconds of pushing against nothing, or press R
+  stuckT = racing && !player.finished && keys.up && Math.abs(player.speed) < 2 ? stuckT + dt : 0;
+  if ((stuckT > 2.5 || resetReq) && racing && !player.finished) {
+    const t0 = player.time; player.reset(Math.max(track.startS, player.s - 4), 0); player.time = t0;
+    stuckT = 0; flash('BACK ON TRACK');
+  }
+  resetReq = false;
 
   // drifting charges nitro
   if (racing && !player.finished && !player.air && player.slip > 0.22 && Math.abs(player.speed) > 14) {

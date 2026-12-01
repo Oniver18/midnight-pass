@@ -331,6 +331,32 @@ export function buildTrack(scene, theme) {
     }
     // warning sign before the entry
     const danger = c.jump && c.jump.top !== 2.4 || c.kind === 'bus';
+    // glowing themed markers along both edges + painted arrows on the road leading in
+    const glowCol = { mountain: '#ffb35a', beach: '#ff7a3c', city: '#ff3cc8', construction: '#ff7a1a', atlantis: '#7ef0ff' }[theme.id] || '#ffb35a';
+    const marks = c.pts.filter((p, k) => k % 3 === 1 && !(j?.gap && c.cum[k] > j.o0 - 3 && c.cum[k] < j.o1 + 3)).length * 2;
+    const postI = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.12, 1.3, 6).translate(0, 0.65, 0), new THREE.MeshLambertMaterial({ color: theme.rail.post }), marks);
+    const capI = new THREE.InstancedMesh(new THREE.SphereGeometry(0.2, 8, 6).translate(0, 1.4, 0), new THREE.MeshBasicMaterial({ color: glowCol }), marks);
+    const mm = new THREE.Matrix4();
+    let mi = 0;
+    c.pts.forEach((p, k) => {
+      if (k % 3 !== 1 || (j?.gap && c.cum[k] > j.o0 - 3 && c.cum[k] < j.o1 + 3)) return;
+      const q = c.pts[Math.min(c.pts.length - 1, k + 1)], hd = Math.atan2(q.x - p.x, q.z - p.z);
+      for (const sx of [-1, 1]) {
+        const off = c.w + (c.walls ? -0.3 : 0.5);
+        mm.makeRotationY(hd).setPosition(p.x + Math.cos(hd) * sx * off, p.y + (c.bridge ? 0.15 : 0), p.z - Math.sin(hd) * sx * off);
+        postI.setMatrixAt(mi, mm); capI.setMatrixAt(mi, mm); mi++;
+      }
+    });
+    scene.add(postI, capI);
+    const chev = new THREE.Shape([[-1.1, -0.5], [0, 0.6], [1.1, -0.5], [1.1, -1.1], [0, 0], [-1.1, -1.1]].map(([x, y]) => new THREE.Vector2(x, y)));
+    const chevMat = new THREE.MeshBasicMaterial({ color: glowCol, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    for (const [ds, lat] of [[-48, 0.6], [-34, 1.8], [-20, 3.0], [-8, 4.2]]) {
+      const si2 = idxAt(c.sa + ds), pp = track.pointAt(c.sa + ds, c.side * lat);
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(chev).rotateX(-Math.PI / 2).scale(1.5, 1, 2.1), chevMat);
+      m.position.set(pp.x, pp.y + 0.04, pp.z);
+      m.rotation.y = H[si2] - c.side * 0.45 + Math.PI; // points forward and toward the shortcut
+      scene.add(m);
+    }
     const sTex = canvasTex(320, 96, (g, w, h) => {
       g.fillStyle = theme.signBg || '#7a4a26'; g.fillRect(0, 0, w, h);
       if (danger) { g.fillStyle = '#ffc21a'; for (let x = -40; x < w; x += 40) { g.beginPath(); g.moveTo(x, h); g.lineTo(x + 20, h); g.lineTo(x + 40, h - 14); g.lineTo(x + 20, h - 14); g.fill(); } }
@@ -339,10 +365,10 @@ export function buildTrack(scene, theme) {
     });
     const wood = new THREE.MeshLambertMaterial({ color: '#4a3a30' });
     const sg = new THREE.Group(), si = idxAt(c.sa - 30), sp = P[si];
-    const board = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.05, 0.12), [wood, wood, wood, wood, new THREE.MeshBasicMaterial({ map: sTex }), wood]);
-    board.position.y = 1.9;
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.9, 0.14), wood);
-    post.position.y = 0.95;
+    const board = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.4, 0.12), [wood, wood, wood, wood, new THREE.MeshBasicMaterial({ map: sTex }), wood]);
+    board.position.y = 2.6;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.16), wood);
+    post.position.y = 1.3;
     sg.add(board, post);
     const so = c.side * (RAIL + 1.6);
     sg.position.set(sp.x + R[si].x * so, sp.y + track.heightAt(c.side, RAIL + 1.6, c.sa - 30), sp.z + R[si].z * so);
