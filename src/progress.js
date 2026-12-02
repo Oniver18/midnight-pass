@@ -1,4 +1,15 @@
-// Saved progress: best times, ghost runs, medals, quest progress and unlocks (browser localStorage).
+// =============================================================================
+// progress.js: saving your progress
+// =============================================================================
+// Everything here is stored in the browser's localStorage, so it's still
+// there next time you open the game (on the same browser).
+//
+//   MEDAL_TIMES  gold / silver / bronze target times for each track
+//   QUESTS       challenges that unlock cars and the two bonus tracks
+//   recordFinish called when you finish a race: saves best times and the
+//                ghost run, and reports any new medals or unlocks
+//   setFlag      records one-off achievements like clearing a big jump
+// =============================================================================
 const KEY = 'mp-progress-v1';
 
 // target times in seconds: [gold, silver, bronze]

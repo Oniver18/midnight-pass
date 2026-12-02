@@ -1,55 +1,134 @@
+// =============================================================================
+// main.js: the heart of the game. Everything starts here.
+// =============================================================================
+// index.html loads this file. It:
+//   1. creates the 3D renderer, camera and sound
+//   2. builds the world for the chosen track (road, scenery, cars, props)
+//   3. listens for keyboard / touch input
+//   4. runs the GAME LOOP: about 60 times a second it calls update() to move
+//      everything a tiny step forward, then draws a new picture
+//   5. connects the menus (menu.js) to the actual game
+//
+// The game is always in one of four STATES:
+//   'menu'      you're in the menus; the camera slowly circles your car
+//   'countdown' 3-2-1 at the start line (rev the engine for a good launch!)
+//   'racing'    the race is on
+//   'finished'  you crossed the line; results appear after a short delay
+//
+// Helpful words:
+//   dt   "delta time": seconds since the last frame (about 0.016)
+//   s    distance along the track in metres
+//   lat  sideways distance from the centre of the road
+//
+// Read top to bottom: setup, world building, input, race flow, the game
+// loop, then the menu wiring at the very end.
+// =============================================================================
 import * as THREE from 'three';
 import { buildTrack, wrap } from './track.js';
-import { THEMES } from './themes.js';
+import { THEMES, TRACK_LIST } from './themes.js';
 import { buildPeople } from './people.js';
 import { SKINS } from './skins.js';
 import { initMenu } from './menu.js';
-import { MEDAL_TIMES, medalFor, bestTime, ghostFor, isUnlocked, recordFinish, hasWon, questLabel, setFlag } from './progress.js';
+import { MEDAL_TIMES, medalFor, bestTime, ghostFor, isUnlocked, recordFinish, hasWon, questLabel, setFlag, fmt } from './progress.js';
 import { buildScenery } from './scenery.js';
 import { Player, AICar, makeCockpit, makeCarMesh } from './cars.js';
 import { GameAudio } from './audio.js';
 import { Music } from './music.js';
 import { createFx, makeFlames, confetti, makeBubble } from './fx.js';
+import { RIVALS, RIVAL_LINES, RIVAL_VOICE_PITCH, resultQuotes, pickRandom } from './rivals.js';
+import {
+  buildPickups, updatePickups, resetPickups,
+  buildObstacles, smashObstacles, updateDebris, resetObstacles,
+  buildBoostPads, updateBoostPads, buildMotes, updateMotes,
+} from './props.js';
 
+// =============================================================================
+// 1. SETUP: renderer, camera, sound
+// =============================================================================
+
+// The renderer draws the 3D scene onto a <canvas> that fills the page.
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 
+// 72 = field of view in degrees. 0.05 and 9000 = nearest and farthest things it can see.
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 9000);
+const COCKPIT_CAM = new THREE.Vector3(0, 1.2, -0.1); // driver's eye position inside the car
 const audio = new GameAudio();
 const music = new Music(audio);
-let wasAir = false;
-const CAM = new THREE.Vector3(0, 1.2, -0.1);
-const AI_CFG = [
-  { name: 'VIPER', color: '#e8e2f0', spoiler: true, aggressive: true, seed: 1,
-    top: 61, accel: 15.5, latAcc: 33, brake: 30, apex: 90, latRate: 4.5, weave: 0.35, weaveF: 1.3 },
-  { name: 'ATLAS', color: '#22d8ff', spoiler: false, aggressive: false, seed: 2,
-    top: 61, accel: 15.5, latAcc: 31, brake: 25, apex: 60, latRate: 2.6, weave: 0, weaveF: 0 },
-];
+
+const MAX_NITRO = 3;
+
+// =============================================================================
+// 2. GAME STATE: every variable that changes while you play
+// =============================================================================
+
+// --- the current world (rebuilt whenever you pick a different track)
+let mapId = null;     // which track is loaded, e.g. 'mountain'
+let scene, track, sky, sceneryUpdate, people;
+let player, cockpit, body, ais, racers;  // racers = [player, ...ais]
+let fx, flames, ghostMesh, motes;
+let pickups = [], obstacles = [], debris = [], pads = [];
+
+// --- the current race
+let state = 'menu';
+let countdown = 0, lastBeep = 0, raceTime = 0, finishTimer = 0;
+let nitro = 0;          // nitro charges you hold (0..3)
+let boostT = 0;         // seconds of boost left (nitro, pads, near misses)
+let driftCharge = 0;    // fills up while drifting; at 1 you get a nitro
+let airT = 0, wasAir = false;   // time spent in the air (for "BIG AIR!")
+let stuckT = 0, resetReq = false;
+let won = false, slowMo = false;
+let raceStats = { pickups: 0, drift: 0, near: 0 };  // counted for quests
+let raceUnlocks = [], clearedJumps = new Set();
+let lastResult = null;  // what recordFinish() said (new best? medal?)
+
+// --- ghost car: a see-through replay of your best run
+let ghostRun = null;    // the saved best run we're replaying
+let rec = [], recT = 0; // this run, being recorded 10 times a second
+
+// --- camera
+let view = 'cockpit';   // 'cockpit' or 'chase'
+let lookBack = false, chaseYaw = 0, shake = 0, victorySpin = 0;
+let paused = false;
+
+// --- menu backdrop camera
+let menuMode = 'main', menuT = 0, orbitA = 0.6, flyS = 0, garRot = 0, spinV = 0, popT = 0;
+
+// --- your car
 let skinId = 'classic';
 try { skinId = localStorage.getItem('mp-skin') || 'classic'; } catch (e) { /* storage unavailable */ }
 if (!isUnlocked(skinId)) skinId = 'classic';
-let pads = [], debris = [], stuckT = 0, resetReq = false;
-let obstacles = [], driftCharge = 0, raceStats = { pickups: 0, drift: 0, near: 0 }, raceUnlocks = [], clearedJumps = new Set(), slowMo = false;
-let fx, flames, pickups = [], nitro = 0, boostT = 0, airT = 0, won = false, spin = 0, msgT = 0;
-const bubbles = {};
-const LINES = {
-  VIPER: { // tsundere, mildly
-    pass: ['Hmph. Try to keep up.', "It's not like I waited for you!", 'D-don\'t get the wrong idea.', 'Hmph. Too slow.'],
-    passed: ['W-whatever! I let you pass!', 'Hmph... not bad. For a rookie.', "D-don't look at me like that!"],
-    bump: ['Hey! Personal space!', 'W-watch it!'] },
-  ATLAS: { pass: ['Excuse me!', 'Passing on your left.', 'Pardon me.'], passed: ['Nice move!', 'Well driven.', 'Good line!'], bump: ['Oops, sorry!', 'Careful now.'] },
-};
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-let ghostMesh, ghostRun = null, rec = [], recT = 0, lastResult = null;
-let motes, menuMode = 'main', menuT = 0, orbitA = 0.6, flyS = 0, garRot = 0, spinV = 0, popT = 0;
-const tmpW = new THREE.Vector3(), tmpL = new THREE.Vector3();
-let scene, track, sky, sceneryUpdate, people, player, cockpit, body, ais, racers, mapId = null;
-let lastLegend = '';
-let view = 'cockpit', lookBack = false, chaseYaw = 0, paused = false;
-const tmpV = new THREE.Vector3();
 
+const bubbles = {};    // speech bubbles for each rival, by name
+const tmpV = new THREE.Vector3(), tmpW = new THREE.Vector3(), tmpL = new THREE.Vector3(); // reused to avoid making garbage every frame
+
+// =============================================================================
+// 3. HUD helpers (the on-screen text: position, time, speed, nitro...)
+// =============================================================================
+const $ = (id) => document.getElementById(id);
+const hud = {
+  pos: $('pos'), time: $('time'), speed: $('speed'), slip: $('slip'), cd: $('countdown'), progress: $('progress'),
+  rear: $('rear'), delta: $('delta'), nitro: $('nitro'), msg: $('msg'), rev: $('rev'), revFill: $('revFill'),
+};
+let dots = [];          // one dot per racer on the progress bar
+let lastLegend = '';
+const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n] || 'th'); // 1 -> "1st"
+
+/** Pop up a big message in the middle of the screen ("NITRO!", "BOOST!"...). */
+function flash(text) {
+  hud.msg.textContent = text;
+  hud.msg.classList.remove('show');
+  void hud.msg.offsetWidth; // forces the browser to restart the CSS animation
+  hud.msg.classList.add('show');
+}
+
+// =============================================================================
+// 4. BUILDING THE WORLD for a track
+// =============================================================================
+
+// Free the GPU memory used by the old scene before building a new one.
 function disposeScene(sc) {
   sc.traverse((o) => {
     o.geometry?.dispose();
@@ -57,97 +136,54 @@ function disposeScene(sc) {
   });
 }
 
-// (re)build everything for a map
 function buildWorld(id) {
   if (scene) disposeScene(scene);
   mapId = id;
   const theme = THEMES[id];
   scene = new THREE.Scene();
+
+  // road, sky + decorations, crowds
   track = buildTrack(scene, theme);
   ({ sky, update: sceneryUpdate } = buildScenery(scene, track, theme));
   people = buildPeople(scene, track, theme);
+
+  // the player's car (the camera rides along inside it)
   player = new Player(track);
   body = null;
   scene.add(player.group);
   player.group.add(camera);
   applySkin();
-  if (theme.decor === 'city') { // headlights for the night map
+  if (theme.decor === 'city') { // headlights for the night track
     const lamp = new THREE.SpotLight('#fff2d8', 5, 110, 0.55, 0.6, 0);
     lamp.position.set(0, 0.8, 2);
     lamp.target.position.set(0, 0, 30);
     player.group.add(lamp, lamp.target);
   }
-  ghostMesh = makeCarMesh('#9fe8ff', false); // translucent replay of your best run
+
+  // ghost car: same shape, but see-through
+  ghostMesh = makeCarMesh('#9fe8ff', false);
   ghostMesh.traverse((o) => { if (o.material) o.material = new THREE.MeshBasicMaterial({ color: '#9fe8ff', transparent: true, opacity: 0.28, depthWrite: false }); });
   ghostMesh.visible = false;
   scene.add(ghostMesh);
+
+  // effects
   fx?.dispose();
   fx = createFx(scene, camera);
   flames = makeFlames();
   player.group.add(flames);
-  // nitro pickups spaced along the road
-  pickups = [];
-  const canMat = new THREE.MeshBasicMaterial({ color: '#2ef2ff' }), ringMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-  for (let s = track.startS + 330, k = 0; s < track.finishS - 150; s += 480 + (k++ % 3) * 60) {
-    const lat = ((k * 37) % 7) - 3.5, p = track.pointAt(s, lat), g = new THREE.Group();
-    g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.9, 10), canMat));
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.06, 6, 20), ringMat);
-    g.add(ring);
-    g.position.set(p.x, track.groundY(s, lat) + 1.1, p.z);
-    scene.add(g);
-    pickups.push({ g, ring, x: p.x, z: p.z, taken: false, base: g.position.y });
-  }
-  // drifting motes for the menu backdrop (embers / sea spray / neon dust)
-  const mc = 260, mp = new Float32Array(mc * 3);
-  for (let i = 0; i < mc * 3; i++) mp[i] = (Math.random() - 0.5) * 40;
-  const mg = new THREE.BufferGeometry(); mg.setAttribute('position', new THREE.BufferAttribute(mp, 3));
-  motes = new THREE.Points(mg, new THREE.PointsMaterial({ color: { mountain: '#ffb070', beach: '#ffffff', city: '#ff6ad5' }[id], size: 0.09, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }));
-  motes.frustumCulled = false;
-  scene.add(motes);
-  // destructible obstacles: dodge them or smash through (costs a little speed)
-  obstacles = [];
-  const OB = {
-    mountain: [['crate', '#8a5a34', 0.9]], beach: [['barrel', '#7a4a26', 0.9]], city: [['cone', '#ff3cc8', 0.96], ['barrier', '#2ef2ff', 0.9]],
-    construction: [['cone', '#ff6a1a', 0.96], ['barrier', '#ffc21a', 0.9]], atlantis: [['urn', '#c8a060', 0.92]],
-  }[id];
-  const obGeo = { crate: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), barrel: new THREE.CylinderGeometry(0.45, 0.45, 1.1, 10).translate(0, 0.55, 0),
-    cone: new THREE.ConeGeometry(0.35, 0.9, 8).translate(0, 0.45, 0), barrier: new THREE.BoxGeometry(1.8, 0.8, 0.3).translate(0, 0.4, 0),
-    urn: new THREE.SphereGeometry(0.5, 8, 6).scale(1, 1.3, 1).translate(0, 0.65, 0) };
-  for (let s = track.startS + 160, k = 0; s < track.finishS - 120; s += 150 + ((k * 53) % 90), k++) {
-    if (track.shortcuts.some((c) => s > c.sa - 20 && s < c.sb + 20)) continue;
-    const [type, col, pen] = OB[k % OB.length], n = 1 + (k % 3), lat0 = ((k * 29) % 9) - 4.5;
-    for (let q = 0; q < n; q++) {
-      const lat = Math.max(-5, Math.min(5, lat0 + q * 1.3)), ss = s + q * 1.6, p = track.pointAt(ss, lat);
-      const m = new THREE.Mesh(obGeo[type], new THREE.MeshLambertMaterial({ color: col, flatShading: true }));
-      const y = track.groundY(ss, lat);
-      m.position.set(p.x, y, p.z); m.rotation.y = track.H[track.idxAt(ss)];
-      scene.add(m);
-      obstacles.push({ m, home: m.position.clone(), rot: m.rotation.y, base: y, pen, vel: new THREE.Vector3(), spin: 0, hit: false });
-    }
-  }
-  // boost pads: on fast straights, and in front of every jump so you can make it
-  pads = [];
-  const padTex = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d');
-    g.fillStyle = '#062a3a'; g.fillRect(0, 0, 64, 128); g.fillStyle = '#2ef2ff';
-    for (let y = 0; y < 128; y += 32) { g.beginPath(); g.moveTo(8, y + 26); g.lineTo(32, y + 6); g.lineTo(56, y + 26); g.lineTo(56, y + 32); g.lineTo(32, y + 14); g.lineTo(8, y + 32); g.fill(); }
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 1.5); return t; })();
-  const padMat = new THREE.MeshBasicMaterial({ map: padTex, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-  const addPad = (x, y, z, h) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(3, 6).rotateX(-Math.PI / 2), padMat); m.position.set(x, y + 0.05, z); m.rotation.y = h; scene.add(m); pads.push({ m, x, z, h, cool: 0 }); };
-  for (let s = track.startS + 420, k = 0; s < track.finishS - 200; s += 520, k++) {
-    let ss = s; for (let t2 = 0; t2 < 30 && Math.abs(track.K[track.idxAt(ss)]) > 0.0025; t2++) ss += 8;
-    if (track.shortcuts.some((c) => ss > c.sa - 30 && ss < c.sb + 10)) continue;
-    const lat = ((k % 3) - 1) * 2.6, p = track.pointAt(ss, lat);
-    addPad(p.x, track.groundY(ss, lat), p.z, track.headingAt(ss));
-  }
-  for (const c of track.shortcuts) { // one on each shortcut, just before the jump if it has one
-    const a2 = c.jump ? c.jump.r0 - 22 : c.len * 0.35;
-    let k = 1; while (k < c.cum.length - 1 && c.cum[k] < a2) k++;
-    const p0 = c.pts[k - 1], p1 = c.pts[k];
-    addPad(p0.x, p0.y + 0.14, p0.z, Math.atan2(p1.x - p0.x, p1.z - p0.z));
-  }
-  ais = AI_CFG.map((c) => new AICar(track, c));
+
+  // things on the road (see props.js)
+  pickups = buildPickups(scene, track);
+  motes = buildMotes(scene, id);
+  obstacles = buildObstacles(scene, track, id);
+  pads = buildBoostPads(scene, track);
+
+  // rivals
+  ais = RIVALS.map((c) => new AICar(track, c));
   ais.forEach((a) => scene.add(a.mesh));
   racers = [player, ...ais];
+
+  // progress-bar dots, one per racer
   hud.progress.querySelectorAll('.dot').forEach((d) => d.remove());
   dots = racers.map((r) => {
     const d = document.createElement('div');
@@ -159,19 +195,20 @@ function buildWorld(id) {
   });
   lastLegend = '';
   placeGrid();
-  }
+}
 
-// swap the player's car model + cockpit hood colour
+// Swap the player's car model and cockpit colour (and its driving stats).
 function applySkin(id = skinId) {
   const skin = SKINS.find((s) => s.id === id) || SKINS[0];
   if (body) { player.group.remove(body); player.group.remove(cockpit.group); }
   cockpit = makeCockpit(skin.color);
-  body = skin.build(); // visible in chase / rear views
+  body = skin.build(); // the outside of the car: seen in chase / rear views
   body.userData.rearY = skin.rearY ?? 1.45;
   player.stats = skin.stats;
   player.group.add(cockpit.group, body);
 }
 
+// Line everyone up on the starting grid.
 function placeGrid() {
   const s0 = track.startS;
   ais[0].reset(s0 + 9, -2.6);
@@ -180,11 +217,20 @@ function placeGrid() {
   chaseYaw = player.heading;
 }
 
-// ---------- input
+// =============================================================================
+// 5. INPUT: keyboard and touch buttons
+// =============================================================================
+
+// `keys` holds what's being pressed right now, e.g. { up: true, left: false }
 const keys = {};
-const map = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'hb' };
-addEventListener('keydown', (e) => { if (map[e.code]) { keys[map[e.code]] = true; e.preventDefault(); } });
-addEventListener('keyup', (e) => { if (map[e.code]) keys[map[e.code]] = false; });
+const KEY_MAP = {
+  KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
+  KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'hb', // hb = handbrake
+};
+addEventListener('keydown', (e) => { if (KEY_MAP[e.code]) { keys[KEY_MAP[e.code]] = true; e.preventDefault(); } });
+addEventListener('keyup', (e) => { if (KEY_MAP[e.code]) keys[KEY_MAP[e.code]] = false; });
+
+// one-press actions
 addEventListener('keydown', (e) => {
   if (e.code === 'KeyQ' && !e.repeat) view = view === 'cockpit' ? 'chase' : 'cockpit';
   if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') lookBack = true;
@@ -194,14 +240,16 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat) toggleMusic();
 });
 addEventListener('keyup', (e) => { if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') lookBack = false; });
+
+// auto-pause when you switch tabs or windows
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; lookBack = false; setPaused(true); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
 
-// ---------- touch controls (shown on phones/tablets)
+// Touch controls (only shown on phones / tablets). Each button has data-k="up" etc. in index.html.
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 if (isTouch) {
   document.body.classList.add('touch');
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); // keep phones smooth
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); // a bit lower resolution keeps phones smooth
   document.querySelectorAll('#touch button').forEach((btn) => {
     const k = btn.dataset.k;
     const set = (on) => {
@@ -222,41 +270,58 @@ if (isTouch) {
   });
 }
 
-// ---------- HUD
-const $ = (id) => document.getElementById(id);
-const hud = { pos: $('pos'), time: $('time'), speed: $('speed'), slip: $('slip'), cd: $('countdown'), progress: $('progress'), rear: $('rear'), delta: $('delta'), nitro: $('nitro'), msg: $('msg'), rev: $('rev'), revFill: $('revFill') };
-let dots = [];
-const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n] || 'th');
-const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
+function fireNitro() {
+  if (state !== 'racing' || player.finished || nitro <= 0 || boostT > 0) return;
+  nitro--;
+  boostT = 2.2;
+  audio.whoosh();
+  flash('NITRO!');
+}
 
-// ---------- race state
-let state = 'menu', countdown = 0, lastBeep = 0, raceTime = 0, finishTimer = 0, shake = 0;
+// =============================================================================
+// 6. RACE FLOW: start, pause, back to menu, results
+// =============================================================================
 
+// Give each rival a speech bubble (once), with a little voice blip.
+function ensureBubble(a) {
+  if (bubbles[a.name]) return;
+  const b = makeBubble(a.color), say = b.say, pitch = RIVAL_VOICE_PITCH[a.name];
+  b.say = (txt, secs) => { audio.blip(pitch); say(txt, secs); };
+  bubbles[a.name] = b;
+}
+
+/** Start (or restart) a race on the current track. */
 function reset() {
   audio.fading = false;
   placeGrid();
   raceTime = 0; finishTimer = 0; shake = 0;
   music.play(mapId);
   rec = []; recT = 0; ghostRun = ghostFor(mapId); ghostMesh.visible = false; lastResult = null;
-  nitro = 0; boostT = 0; airT = 0; won = false; spin = 0;
+  nitro = 0; boostT = 0; airT = 0; won = false; victorySpin = 0;
   driftCharge = 0; raceStats = { pickups: 0, drift: 0, near: 0 }; raceUnlocks = []; clearedJumps = new Set(); slowMo = false;
-  for (const o of obstacles) { o.hit = false; o.m.visible = true; o.m.position.copy(o.home); o.m.rotation.set(0, o.rot, 0); }
-  for (const d of debris) { scene.remove(d.m); d.m.geometry.dispose(); }
-  debris = []; stuckT = 0;
-  pickups.forEach((p) => { p.taken = false; p.g.visible = true; });
-  for (const a of ais) { a.wasAhead = a.s > player.s; a.cool = 0; if (!bubbles[a.name]) { const b = makeBubble(a.color), say = b.say, pitch = a.name === 'VIPER' ? 1.35 : 0.9; b.say = (txt, secs) => { audio.blip(pitch); say(txt, secs); }; bubbles[a.name] = b; } bubbles[a.name].clear(); }
+  resetObstacles(obstacles, debris, scene);
+  stuckT = 0;
+  resetPickups(pickups);
+  for (const a of ais) {
+    a.wasAhead = a.s > player.s;
+    a.cool = 0;
+    ensureBubble(a);
+    bubbles[a.name].clear();
+  }
   countdown = 3.999; lastBeep = 4; player.launch = 0;
   state = 'countdown';
   $('results').classList.add('hidden');
   hud.cd.textContent = '';
 }
 
-// park the car on the road behind the grid for the menu backdrop
+// Park the car on the road behind the grid, as the menu backdrop.
 function menuPark() {
   placeGrid();
   player.reset(track.startS - 22, 0);
   flyS = track.startS - 30;
 }
+
+// Fade to black, run fn() (e.g. load a new track), then fade back in.
 const fadeEl = $('fade');
 function fadeThrough(fn) {
   return new Promise((res) => {
@@ -264,6 +329,7 @@ function fadeThrough(fn) {
     setTimeout(() => { fn(); requestAnimationFrame(() => requestAnimationFrame(() => { fadeEl.classList.remove('on'); res(); })); }, 230);
   });
 }
+
 function toMenu(screen = 'main') {
   fadeThrough(() => {
     setPaused(false);
@@ -278,15 +344,6 @@ function toMenu(screen = 'main') {
     menu.open(screen);
   });
 }
-$('pauseMenuBtn').onclick = () => toMenu('main');
-$('resultsMenuBtn').onclick = () => toMenu('track');
-$('restartBtn').onclick = () => { audio.init(); reset(); };
-
-function fireNitro() {
-  if (state !== 'racing' || player.finished || nitro <= 0 || boostT > 0) return;
-  nitro--; boostT = 2.2; audio.whoosh(); flash('NITRO!');
-}
-function flash(text) { hud.msg.textContent = text; hud.msg.classList.remove('show'); void hud.msg.offsetWidth; hud.msg.classList.add('show'); }
 
 function setPaused(p) {
   const canPause = state === 'countdown' || state === 'racing' || (state === 'finished' && $('results').classList.contains('hidden'));
@@ -296,69 +353,63 @@ function setPaused(p) {
   $('pause').classList.toggle('hidden', !paused);
   audio.setPaused(paused);
 }
+
+function toggleMusic() {
+  const on = music.toggle();
+  if (state === 'menu') music.level(0.55);
+  $('musicBtn').textContent = `MUSIC: ${on ? 'ON' : 'OFF'}`;
+}
+
+// buttons on the pause and results panels
+$('pauseMenuBtn').onclick = () => toMenu('main');
+$('resultsMenuBtn').onclick = () => toMenu('track');
+$('restartBtn').onclick = () => { audio.init(); reset(); };
 $('resumeBtn').onclick = () => setPaused(false);
 $('pauseRestartBtn').onclick = () => { setPaused(false); reset(); };
-function toggleMusic() { const on = music.toggle(); if (state === 'menu') music.level(0.55); $('musicBtn').textContent = `MUSIC: ${on ? 'ON' : 'OFF'}`; }
 $('musicBtn').textContent = `MUSIC: ${music.enabled ? 'ON' : 'OFF'}`;
 $('musicBtn').onclick = toggleMusic;
+
 // menu sounds: tick on hover, click on press (not the on-screen driving buttons)
 document.addEventListener('click', (e) => { if (e.target.closest('.panel button')) audio.click(); });
 document.addEventListener('pointerover', (e) => { const b = e.target.closest?.('.skinBtn, .trackBtn, .panel button'); if (b && !b.contains(e.relatedTarget)) audio.hover(); });
 
-function slipFor(f) {
-  let b = 0;
-  for (const l of racers) {
-    if (l === f) continue;
-    const ds = l.s - f.s;
-    if (ds > 4 && ds < 28 && Math.abs(l.lat - f.lat) < 2.2) b = Math.max(b, ds < 20 ? 1 : 1 - (ds - 20) / 8); // full tow up to 20 m back
-  }
-  return f.speed > 15 ? b : 0;
-}
-
-function collide(a, b) {
-  const ds = b.s - a.s, dl = b.lat - a.lat;
-  if (Math.abs(ds) > 4.3 || Math.abs(dl) > 1.95) return 0;
-  const penL = 1.95 - Math.abs(dl), penS = 4.3 - Math.abs(ds);
-  if (penL < penS * 0.8) {
-    const sg = Math.sign(dl) || 1;
-    a.nudge(0, -sg * penL * 0.5); b.nudge(0, sg * penL * 0.5);
-    a.speed *= 0.985; b.speed *= 0.985;
-    return 2 + Math.abs(a.speed - b.speed) * 0.3;
-  }
-  const front = ds > 0 ? b : a, back = ds > 0 ? a : b;
-  const rel = back.speed - front.speed;
-  if (rel > 0) { back.speed -= rel * 0.7 + 1; front.speed += rel * 0.3; }
-  back.nudge(-penS, 0);
-  return Math.max(rel, 2);
-}
-
+/** Fill in and show the results panel. */
 function showResults() {
-  const rows = racers.map((r) => ({ r, t: r.finished ? r.time : raceTime + (track.finishS - r.s) / Math.max(r.speed, 25), est: !r.finished }))
+  // racers who haven't finished get an estimated time (marked with *)
+  const rows = racers
+    .map((r) => ({ r, t: r.finished ? r.time : raceTime + (track.finishS - r.s) / Math.max(r.speed, 25), est: !r.finished }))
     .sort((a, b) => a.t - b.t);
   const place = rows.findIndex((x) => x.r === player) + 1;
   $('resTitle').textContent = place === 1 ? 'VICTORY' : `${ord(place).toUpperCase()} PLACE`;
   $('resTable').innerHTML = rows.map((x, i) =>
     `<tr class="${x.r.isPlayer ? 'me' : ''}"><td>${ord(i + 1)}</td><td style="color:${x.r.color}">${x.r.name}</td><td>${fmt(x.t)}${x.est ? ' *' : ''}</td></tr>`).join('');
+
   const x = lastResult, lines = [];
   if (x) {
-    const [g, sv, b] = MEDAL_TIMES[mapId];
-    if (x.medal) lines.push(`<div class="earned"><i class="medal ${x.medal}"></i>${x.medal.toUpperCase()} MEDAL${x.medalUp ? ' \u2014 NEW!' : ''}</div>`);
-    else lines.push(`<div class="earned">No medal yet \u2014 bronze is ${fmt(b)}</div>`);
+    const [gold, silver, bronze] = MEDAL_TIMES[mapId];
+    if (x.medal) lines.push(`<div class="earned"><i class="medal ${x.medal}"></i>${x.medal.toUpperCase()} MEDAL${x.medalUp ? ' — NEW!' : ''}</div>`);
+    else lines.push(`<div class="earned">No medal yet — bronze is ${fmt(bronze)}</div>`);
     lines.push(x.newBest ? `<div class="newbest">NEW BEST TIME${x.prev != null ? ` (was ${fmt(x.prev)})` : ''}</div>` : `<div>Best time ${fmt(x.prev)}</div>`);
-    lines.push(`<div class="targets"><i class="medal gold"></i>${fmt(g)} <i class="medal silver"></i>${fmt(sv)} <i class="medal bronze"></i>${fmt(b)}</div>`);
+    lines.push(`<div class="targets"><i class="medal gold"></i>${fmt(gold)} <i class="medal silver"></i>${fmt(silver)} <i class="medal bronze"></i>${fmt(bronze)}</div>`);
     for (const id of x.unlocked) lines.push(`<div class="unlock">\u{1F513} ${THEMES[id] ? `NEW TRACK UNLOCKED: ${THEMES[id].title}` : `NEW CAR UNLOCKED: ${SKINS.find((k) => k.id === id).name.toUpperCase()}`}</div>`);
   }
-  const pPlace = rows.findIndex((r) => r.r === player) + 1, atlasBehind = rows.findIndex((r) => r.r.name === 'ATLAS') + 1 > pPlace;
-  lines.push(`<div class="quotes"><span class="q" style="--c:${ais[1].color}">ATLAS: ${atlasBehind ? '"Good race! You earned that one."' : '"Good race! Well driven."'}</span><span class="q" style="--c:${ais[0].color}">VIPER: ${pPlace === 1 ? '"I-it\'s not like I wanted to win anyway... Good race. Hmph."' : '"Hmph. You did... okay, I guess."'}</span></div>`);
+  const beatAtlas = rows.findIndex((r) => r.r.name === 'ATLAS') + 1 > place;
+  const quotes = resultQuotes(place === 1, beatAtlas);
+  lines.push(`<div class="quotes"><span class="q" style="--c:${ais[1].color}">ATLAS: ${quotes.ATLAS}</span><span class="q" style="--c:${ais[0].color}">VIPER: ${quotes.VIPER}</span></div>`);
   $('resExtra').innerHTML = lines.join('');
   if (x) audio.fanfare(x.unlocked.length ? 2 : x.medal === 'gold' ? 2 : x.medal === 'silver' ? 1 : 0);
   $('results').classList.remove('hidden');
 }
 
-// ---------- loop
+// =============================================================================
+// 7. THE GAME LOOP
+// =============================================================================
+// frame() runs once per screen refresh. requestAnimationFrame asks the
+// browser to call it again next time, which keeps the loop going forever.
 const clock = new THREE.Clock();
 function frame() {
   requestAnimationFrame(frame);
+  // cap dt so a slow frame can't make cars jump through walls; slow-mo on the giant jump
   const dt = Math.min(clock.getDelta(), 1 / 30) * (slowMo && !paused ? 0.45 : 1);
   document.body.classList.toggle('playing', state !== 'menu' && !paused && $('results').classList.contains('hidden'));
   if (motes) motes.visible = state === 'menu';
@@ -369,39 +420,74 @@ function frame() {
     body.userData.animate?.(t, player.speed);
     people.update(t, state === 'racing' || state === 'finished' ? 'go' : 'wave', raceTime, player.x, player.z);
   }
-  sky.position.copy(camera.getWorldPosition(new THREE.Vector3()));
+  sky.position.copy(camera.getWorldPosition(new THREE.Vector3())); // the sky dome follows the camera
   renderer.render(scene, camera);
 }
 
+/** One step of the race. Each line below is a small function further down. */
 function update(dt) {
-  if (state === 'countdown') {
-    countdown -= dt;
-    const n = Math.ceil(countdown);
-    if (n < lastBeep) { lastBeep = n; if (n > 0) { audio.beep(440); hud.cd.textContent = n; } }
-    if (countdown <= 0) {
-      const rv = audio.rev || 0; // launch: revs in the green zone give a boost, the limiter gives wheelspin
-      if (audio.limT > 0 || rv > 6500) { player.launch = 2; flash('WHEELSPIN!'); }
-      else if (rv >= 4800) { player.launch = 7.5; flash('PERFECT LAUNCH!'); }
-      else if (false) { player.launch = 2; flash('WHEELSPIN!'); }
-      hud.rev.classList.remove('show');
-      state = 'racing'; audio.beep(880, 0.45); audio.roar(0.8); hud.cd.textContent = 'GO!'; setTimeout(() => { if (state === 'racing') hud.cd.textContent = ''; }, 900); }
-  }
+  updateCountdown(dt);
   const racing = state === 'racing' || state === 'finished';
   if (racing) raceTime += dt;
   if (racing && raceTime > 0.9 && hud.cd.textContent === 'GO!') hud.cd.textContent = '';
 
-  const slips = racers.map(slipFor);
-  let inp = racing ? keys : { left: keys.left, right: keys.right };
-  if (player.finished) { // autopilot: hold the lane and coast to a stop
-    const target = track.headingAt(player.s + 15);
-    const e = Math.atan2(Math.sin(target - player.heading), Math.cos(target - player.heading)) + player.lat * 0.05;
-    inp = { coast: true, left: e > 0.03, right: e < -0.03 };
-  }
+  // --- move the cars
+  const slips = racers.map(slipstreamFor);
+  const inp = driverInput(racing);
   const boost = boostT > 0 ? 1 : 0;
   boostT = Math.max(0, boostT - dt);
   player.update(dt, inp, slips[0], !racing, boost);
   if (player.launch && racing) { player.speed = Math.max(player.speed, player.launch); player.launch = 0; }
-  // countdown revving: car rocks on its springs, rev meter + exhaust flashes on the limiter
+  const revAmt = updateLaunchRevs();
+  flames.visible = (!!boost || (state === 'countdown' && audio.limiter)) && (view !== 'cockpit' || lookBack);
+  flames.scale.setScalar(0.85 + Math.random() * 0.3); // flicker
+  if (racing) ais.forEach((a, i) => a.update(dt, racers, player, slips[i + 1]));
+  else ais.forEach((a) => a.place());
+
+  // --- crashes, props and bonuses
+  const hit = handleCarCollisions();
+  handleScrapesAndWipeouts(dt);
+  updateProps(dt, racing);
+  handleStuck(dt, racing);
+  handleDrift(dt, racing);
+  handleNearMisses(racing);
+  handleJumps(racing);
+  handleRivalChatter(dt, racing);
+  if (hit > 1.5) { audio.impact(hit); shake = Math.min(1, shake + hit * 0.08); }
+  player.constrain();
+  player.place(-1);
+
+  // --- finish line, ghost, camera, sound, HUD
+  handleFinish(dt, racing);
+  updateGhost(racing);
+  updateCamera(dt, boost, revAmt);
+  audio.update(player, state === 'countdown' ? !!keys.up : !!inp.up, ais, dt, people.cheer || 0, racing ? slips[0] : 0);
+  for (const a of ais) bubbles[a.name].update(a.mesh, camera);
+  updateHud(slips, racing, boost);
+}
+
+// --- countdown: beeps on 3, 2, 1 and a launch bonus on GO ---------------------
+function updateCountdown(dt) {
+  if (state !== 'countdown') return;
+  countdown -= dt;
+  const n = Math.ceil(countdown);
+  if (n < lastBeep) { lastBeep = n; if (n > 0) { audio.beep(440); hud.cd.textContent = n; } }
+  if (countdown <= 0) {
+    // launch: revs in the green zone give a boost, hitting the rev limiter gives wheelspin
+    const rv = audio.rev || 0;
+    if (audio.limT > 0 || rv > 6500) { player.launch = 2; flash('WHEELSPIN!'); }
+    else if (rv >= 4800) { player.launch = 7.5; flash('PERFECT LAUNCH!'); }
+    hud.rev.classList.remove('show');
+    state = 'racing';
+    audio.beep(880, 0.45);
+    audio.roar(0.8);
+    hud.cd.textContent = 'GO!';
+    setTimeout(() => { if (state === 'racing') hud.cd.textContent = ''; }, 900);
+  }
+}
+
+// During the countdown the car rocks on its springs and the rev meter shows. Returns 0..1 rev amount.
+function updateLaunchRevs() {
   const revAmt = state === 'countdown' ? Math.max(0, ((audio.rev || 950) - 950) / 6050) : 0;
   player.group.rotation.z = revAmt ? Math.sin(performance.now() / 1000 * 38) * 0.006 * revAmt - revAmt * 0.01 : 0;
   if (state === 'countdown') {
@@ -411,32 +497,80 @@ function update(dt) {
     hud.rev.classList.toggle('green', (audio.rev || 0) >= 4800 && (audio.rev || 0) <= 6500);
     hud.rev.classList.toggle('red', !!audio.limiter);
   }
-  flames.visible = (!!boost || (state === 'countdown' && audio.limiter)) && (view !== 'cockpit' || lookBack);
-  flames.scale.setScalar(0.85 + Math.random() * 0.3);
-  if (racing) ais.forEach((a, i) => a.update(dt, racers, player, slips[i + 1]));
-  else ais.forEach((a) => a.place());
+  return revAmt;
+}
 
-  // collisions
+// What the player's car should do this frame.
+function driverInput(racing) {
+  if (player.finished) { // autopilot after the finish: hold the lane and coast to a stop
+    const target = track.headingAt(player.s + 15);
+    const e = Math.atan2(Math.sin(target - player.heading), Math.cos(target - player.heading)) + player.lat * 0.05;
+    return { coast: true, left: e > 0.03, right: e < -0.03 };
+  }
+  return racing ? keys : { left: keys.left, right: keys.right }; // no throttle before GO
+}
+
+// Slipstream: driving close behind another car = less air resistance = more speed. Returns 0..1.
+function slipstreamFor(follower) {
+  let b = 0;
+  for (const leader of racers) {
+    if (leader === follower) continue;
+    const ds = leader.s - follower.s;
+    if (ds > 4 && ds < 28 && Math.abs(leader.lat - follower.lat) < 2.2) b = Math.max(b, ds < 20 ? 1 : 1 - (ds - 20) / 8); // full tow up to 20 m back
+  }
+  return follower.speed > 15 ? b : 0;
+}
+
+// --- car vs car -----------------------------------------------------------------
+
+// Push two cars apart if they overlap. Returns how hard they hit (0 = no contact).
+// Cars are treated as boxes about 4.3 m long and 1.95 m wide.
+function collide(a, b) {
+  const ds = b.s - a.s, dl = b.lat - a.lat;
+  if (Math.abs(ds) > 4.3 || Math.abs(dl) > 1.95) return 0;
+  const penL = 1.95 - Math.abs(dl), penS = 4.3 - Math.abs(ds); // how much they overlap sideways / lengthways
+  if (penL < penS * 0.8) { // side-by-side rub: push sideways
+    const sg = Math.sign(dl) || 1;
+    a.nudge(0, -sg * penL * 0.5); b.nudge(0, sg * penL * 0.5);
+    a.speed *= 0.985; b.speed *= 0.985;
+    return 2 + Math.abs(a.speed - b.speed) * 0.3;
+  }
+  // rear-end: the car behind loses speed, the car in front gets a shove
+  const front = ds > 0 ? b : a, back = ds > 0 ? a : b;
+  const rel = back.speed - front.speed;
+  if (rel > 0) { back.speed -= rel * 0.7 + 1; front.speed += rel * 0.3; }
+  back.nudge(-penS, 0);
+  return Math.max(rel, 2);
+}
+
+function handleCarCollisions() {
   let hit = player.impact;
-  for (let i = 0; i < racers.length; i++)
+  for (let i = 0; i < racers.length; i++) {
     for (let j = i + 1; j < racers.length; j++) {
       const h = collide(racers[i], racers[j]);
-      if (h && i === 0) {
+      if (h && i === 0) { // i === 0 means the player was involved
         hit = Math.max(hit, h);
-        racers[j].closeHit = true;
-        const o = racers[j], p = track.pointAt((player.s + o.s) / 2, (player.lat + o.lat) / 2);
+        const other = racers[j];
+        other.closeHit = true;
+        const p = track.pointAt((player.s + other.s) / 2, (player.lat + other.lat) / 2);
         fx.emitSparks(p.x, p.y + 0.5, p.z, 0, 0, 10);
-        if (h > 3 && o.cool <= 0) { bubbles[o.name].say(pick(LINES[o.name].bump)); o.cool = 4; }
+        if (h > 3 && other.cool <= 0) { bubbles[other.name].say(pickRandom(RIVAL_LINES[other.name].bump)); other.cool = 4; }
       }
     }
-  // sparks: grinding a barrier, and a big shower when you hit the wrecked bus
+  }
+  return hit;
+}
+
+// Sparks from scraping barriers, falling off the broken bridge, big crashes, jumps and landings.
+function handleScrapesAndWipeouts(dt) {
   if (player.scrape || player.impact > 4) {
-    const R = track.R[player.idx], sg = player.scrape || Math.sign(player.lat), vx = Math.sin(player.velAngle) * player.speed, vz = Math.cos(player.velAngle) * player.speed;
+    const R = track.R[player.idx], sg = player.scrape || Math.sign(player.lat);
+    const vx = Math.sin(player.velAngle) * player.speed, vz = Math.cos(player.velAngle) * player.speed;
     fx.emitSparks(player.x + R.x * sg * 1.0, player.y + 0.35, player.z + R.z * sg * 1.0, vx, vz, player.impact > 4 ? 14 : 3);
   }
-  if (player.fell) { // fell off the broken bridge: back on the road before it
-    const z = player.fell, t0 = player.time;
-    player.reset(z.sa - 25, 0); player.time = t0;
+  if (player.fell) { // fell off the broken bridge: put back on the road before it
+    const zone = player.fell, t0 = player.time;
+    player.reset(zone.sa - 25, 0); player.time = t0;
     flash('WIPEOUT!'); audio.crash(); shake = 1; airT = 0;
   }
   if (player.crashed) { fx.emitSparks(player.x, player.y + 1, player.z, 0, 0, 40); flash('WIPEOUT!'); audio.crash(); shake = 1; airT = 0; }
@@ -444,155 +578,166 @@ function update(dt) {
   wasAir = player.air;
   if (player.landHit > 4) { audio.impact(player.landHit * 0.7); shake = Math.min(1, shake + player.landHit * 0.05); }
   airT = player.air ? airT + dt : (airT > 0.5 && !player.crashed ? (flash('BIG AIR!'), 0) : 0);
+}
 
-  // nitro pickups
-  for (const p of pickups) {
-    if (p.taken) continue;
-    p.ring.rotation.y += dt * 3; p.g.position.y = p.base + Math.sin(raceTime * 3 + p.x) * 0.15;
-    if (racing && Math.hypot(p.x - player.x, p.z - player.z) < 2.6) { p.taken = true; p.g.visible = false; nitro = Math.min(3, nitro + 1); raceStats.pickups++; audio.chime(); flash('+1 NITRO'); }
-  }
+// --- props: nitro cans, obstacles, boost pads (see props.js) -------------------
+function updateProps(dt, racing) {
+  const got = updatePickups(pickups, dt, raceTime, player, racing);
+  for (let i = 0; i < got; i++) { nitro = Math.min(MAX_NITRO, nitro + 1); raceStats.pickups++; audio.chime(); flash('+1 NITRO'); }
 
-  // obstacles: smash (slows you a bit) or dodge; knocked ones tumble away
-  for (const o of obstacles) {
-    if (!o.hit) {
-      for (const r of racers) {
-        const rp = r.isPlayer ? player.group.position : r.mesh.position;
-        if (Math.abs(rp.x - o.home.x) > 2 || Math.abs(rp.z - o.home.z) > 2 || Math.hypot(rp.x - o.home.x, rp.z - o.home.z) > 1.7 || rp.y > o.base + 1.5) continue;
-        const ang = r.isPlayer ? r.velAngle : track.headingAt(r.s), sp = Math.max(8, r.speed);
-        o.hit = true; o.m.visible = false; // burst into tumbling chunks; no speed lost
-        for (let k = 0; k < 9; k++) {
-          const sz = 0.18 + Math.random() * 0.3, m = new THREE.Mesh(new THREE.BoxGeometry(sz, sz, sz), o.m.material);
-          m.position.set(o.home.x, o.base + 0.5, o.home.z); scene.add(m);
-          debris.push({ m, base: o.base, life: 2.4, spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(18),
-            vel: new THREE.Vector3(Math.sin(ang) * sp * (0.5 + Math.random() * 0.6) + (Math.random() - 0.5) * 9, 3 + Math.random() * 7, Math.cos(ang) * sp * (0.5 + Math.random() * 0.6) + (Math.random() - 0.5) * 9) });
-        }
-        if (r.isPlayer) { audio.smash(); fx.emitSparks(o.home.x, o.base + 0.6, o.home.z, Math.sin(ang) * sp * 0.4, Math.cos(ang) * sp * 0.4, 14); shake = Math.min(1, shake + 0.18); driftCharge = Math.min(0.99, driftCharge + 0.12); }
-        break;
-      }
-    }
-  }
-  for (const d of debris) { // chunks bounce, settle and fade out
-    if (d.life <= 0) continue;
-    d.life -= dt; d.vel.y -= 20 * dt; d.m.position.addScaledVector(d.vel, dt);
-    d.m.rotation.x += d.spin.x * dt; d.m.rotation.y += d.spin.y * dt; d.m.rotation.z += d.spin.z * dt;
-    if (d.m.position.y < d.base + 0.1 && d.vel.y < 0) { d.m.position.y = d.base + 0.1; d.vel.multiplyScalar(0.5); d.vel.y = -d.vel.y * 0.4; d.spin.multiplyScalar(0.6); }
-    if (d.life < 0.6) d.m.scale.setScalar(Math.max(0.01, d.life / 0.6));
-    if (d.life <= 0) d.m.visible = false;
-  }
+  smashObstacles(obstacles, debris, scene, racers, track, player, (o, ang, sp) => {
+    audio.smash();
+    fx.emitSparks(o.home.x, o.base + 0.6, o.home.z, Math.sin(ang) * sp * 0.4, Math.cos(ang) * sp * 0.4, 14);
+    shake = Math.min(1, shake + 0.18);
+    driftCharge = Math.min(0.99, driftCharge + 0.12);
+  });
+  updateDebris(debris, dt);
 
-  // boost pads: free burst of speed
-  for (const p of pads) {
-    p.cool -= dt;
-    if (p.cool > 0 || !racing || player.finished) continue;
-    const dx = player.x - p.x, dz = player.z - p.z, along = dx * Math.sin(p.h) + dz * Math.cos(p.h), side = dx * Math.cos(p.h) - dz * Math.sin(p.h);
-    if (Math.abs(along) < 3.2 && Math.abs(side) < 2 && Math.abs(player.y - p.m.position.y) < 1.5) { p.cool = 1.2; boostT = Math.max(boostT, 1.5); player.speed = Math.max(player.speed, 30); audio.whoosh(); flash('BOOST!'); }
+  if (updateBoostPads(pads, dt, player, racing && !player.finished)) {
+    boostT = Math.max(boostT, 1.5);
+    player.speed = Math.max(player.speed, 30);
+    audio.whoosh();
+    flash('BOOST!');
   }
-  if (pads[0]) pads[0].m.material.map.offset.y -= dt * 1.6;
+}
 
-  // never stay stuck: auto-recover after a few seconds of pushing against nothing, or press R
+// Never stay stuck: auto-recover after a few seconds of pushing against nothing, or press R.
+function handleStuck(dt, racing) {
   stuckT = racing && !player.finished && keys.up && Math.abs(player.speed) < 2 ? stuckT + dt : 0;
   if ((stuckT > 2.5 || resetReq) && racing && !player.finished) {
-    const t0 = player.time; player.reset(Math.max(track.startS, player.s - 4), 0); player.time = t0;
-    stuckT = 0; flash('BACK ON TRACK');
+    const t0 = player.time;
+    player.reset(Math.max(track.startS, player.s - 4), 0);
+    player.time = t0;
+    stuckT = 0;
+    flash('BACK ON TRACK');
   }
   resetReq = false;
+}
 
-  // drifting charges nitro
+// Drifting (sliding sideways at speed) slowly charges up a nitro.
+function handleDrift(dt, racing) {
   if (racing && !player.finished && !player.air && player.slip > 0.22 && Math.abs(player.speed) > 14) {
-    driftCharge += dt * 0.34; raceStats.drift += dt;
-    if (driftCharge >= 1) { driftCharge -= 1; nitro = Math.min(3, nitro + 1); audio.chime(); flash('DRIFT \u2192 +1 NITRO'); }
+    driftCharge += dt * 0.34;
+    raceStats.drift += dt;
+    if (driftCharge >= 1) { driftCharge -= 1; nitro = Math.min(MAX_NITRO, nitro + 1); audio.chime(); flash('DRIFT → +1 NITRO'); }
   }
+}
 
-  // near misses: slip past a rival within a car's width without touching -> bonus boost
+// Near miss: slip past a rival within a car's width without touching = bonus boost.
+function handleNearMisses(racing) {
   for (const a of ais) {
     const ds = a.s - player.s, dl = Math.abs(a.lat - player.lat);
     if (Math.abs(ds) < 4.6 && dl > 1.95 && dl < 3.3 && player.speed > 20) a.close = true;
-    if (a.close && Math.abs(ds) > 6) {
-      if (!a.closeHit && racing && !player.finished) { raceStats.near++; boostT = Math.max(boostT, 1.1); driftCharge = Math.min(0.99, driftCharge + 0.25); flash('NEAR MISS! +BOOST'); audio.whoosh(); }
+    if (a.close && Math.abs(ds) > 6) { // we've now moved apart: was it a clean pass?
+      if (!a.closeHit && racing && !player.finished) {
+        raceStats.near++;
+        boostT = Math.max(boostT, 1.1);
+        driftCharge = Math.min(0.99, driftCharge + 0.25);
+        flash('NEAR MISS! +BOOST');
+        audio.whoosh();
+      }
       a.close = false; a.closeHit = false;
     }
   }
+}
 
-  // dangerous jumps: clearing one earns nitro (and can unlock things)
-  const zj = track.shortcutAt(player.s, player.lat);
-  slowMo = !!(player.air && zj?.jump?.mega && racing);
-  if (zj?.jump?.gap && !clearedJumps.has(zj) && !player.air) {
-    const pi = track.pathInfo(zj, player.x, player.z);
-    if (pi.d < zj.w + 0.5 && pi.along > zj.jump.o1 + 3) {
-      clearedJumps.add(zj);
-      nitro = Math.min(3, nitro + 1);
-      flash(zj.jump.mega ? 'GIANT JUMP! +1 NITRO' : 'BRIDGE CLEARED! +1 NITRO'); audio.roar(0.8);
-      const fl = zj.jump.mega ? 'mega' : mapId === 'mountain' ? 'bridge' : `gap_${mapId}`;
-      raceUnlocks.push(...setFlag(fl));
+// Dangerous jumps: clearing one earns a nitro (and can unlock cars/tracks).
+function handleJumps(racing) {
+  const zone = track.shortcutAt(player.s, player.lat);
+  slowMo = !!(player.air && zone?.jump?.mega && racing);
+  if (zone?.jump?.gap && !clearedJumps.has(zone) && !player.air) {
+    const pi = track.pathInfo(zone, player.x, player.z);
+    if (pi.d < zone.w + 0.5 && pi.along > zone.jump.o1 + 3) { // landed safely on the far side
+      clearedJumps.add(zone);
+      nitro = Math.min(MAX_NITRO, nitro + 1);
+      flash(zone.jump.mega ? 'GIANT JUMP! +1 NITRO' : 'BRIDGE CLEARED! +1 NITRO');
+      audio.roar(0.8);
+      const flag = zone.jump.mega ? 'mega' : mapId === 'mountain' ? 'bridge' : `gap_${mapId}`;
+      raceUnlocks.push(...setFlag(flag));
     }
   }
+}
 
-  // rival chatter on overtakes
+// Rivals say something when you overtake each other.
+function handleRivalChatter(dt, racing) {
   for (const a of ais) {
-    a.cool -= dt;
+    a.cool -= dt; // cooldown so they don't talk constantly
     const ahead = a.s > player.s;
-    if (racing && ahead !== a.wasAhead && Math.abs(a.s - player.s) < 12 && Math.abs(a.lat - player.lat) < 5) audio.swish();
-    if (racing && !player.finished && ahead !== a.wasAhead && Math.abs(a.s - player.s) < 25 && a.cool <= 0) {
-      bubbles[a.name].say(pick(LINES[a.name][ahead ? 'pass' : 'passed']));
+    const swapped = ahead !== a.wasAhead;
+    if (racing && swapped && Math.abs(a.s - player.s) < 12 && Math.abs(a.lat - player.lat) < 5) audio.swish();
+    if (racing && !player.finished && swapped && Math.abs(a.s - player.s) < 25 && a.cool <= 0) {
+      bubbles[a.name].say(pickRandom(RIVAL_LINES[a.name][ahead ? 'pass' : 'passed']));
       a.cool = a.name === 'VIPER' ? 6 : 9;
     }
     a.wasAhead = ahead;
   }
-  if (hit > 1.5) { audio.impact(hit); shake = Math.min(1, shake + hit * 0.08); }
-  player.constrain();
-  player.place(-1);
+}
 
-  // finish
+// --- finish line ----------------------------------------------------------------
+function handleFinish(dt, racing) {
   for (const r of racers) if (!r.finished && r.s >= track.finishS && racing) { r.finished = true; r.time = raceTime; }
   if (player.finished && state === 'racing') {
-    state = 'finished'; finishTimer = 1.6;
+    state = 'finished';
+    finishTimer = 1.6; // wait a moment before showing results
     const place = racers.filter((r) => r.finished).length;
     audio.finish(place === 1);
     won = place === 1;
-    music.level(0.35); audio.roar(won ? 1.2 : 0.7);
+    music.level(0.35);
+    audio.roar(won ? 1.2 : 0.7);
     if (won) { confetti(); flash('VICTORY!'); }
-    lastResult = recordFinish(mapId, player.time, place, rec, raceStats);
+    lastResult = recordFinish(mapId, player.time, place, rec, raceStats); // saves best time + ghost
     lastResult.unlocked = [...raceUnlocks, ...lastResult.unlocked];
   }
   if (state === 'finished' && finishTimer > 0 && (finishTimer -= dt) <= 0) showResults();
+}
 
-  // ghost: record this run (10 Hz) and replay the saved best
+// --- ghost car: record this run (10 times a second) and replay the saved best ----
+// Each recorded sample is [time, x, y, z, heading, s].
+function updateGhost(racing) {
   if (racing && !player.finished && raceTime >= recT) {
     rec.push([+raceTime.toFixed(2), +player.x.toFixed(2), +player.group.position.y.toFixed(2), +player.z.toFixed(2), +player.heading.toFixed(3), +player.s.toFixed(1)]);
     recT += 0.1;
   }
-  let delta = null;
+  let delta = null; // seconds ahead (-) or behind (+) your best
   if (ghostRun && ghostRun.length > 1) {
+    // find the two samples around "now" and blend between them for smooth movement
     const k = Math.min(ghostRun.length - 2, Math.floor(raceTime * 10)), a = ghostRun[k], b = ghostRun[k + 1];
     const f = Math.max(0, Math.min(1, (raceTime - a[0]) / Math.max(0.01, b[0] - a[0])));
     ghostMesh.visible = racing && raceTime <= ghostRun[ghostRun.length - 1][0] + 1;
     ghostMesh.position.set(a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, a[3] + (b[3] - a[3]) * f);
     ghostMesh.rotation.y = a[4] + wrap(b[4] - a[4]) * f;
-    if (racing && !player.finished && player.s > track.startS + 20) { // when did the ghost reach where I am now?
+    if (racing && !player.finished && player.s > track.startS + 20) {
+      // when did the ghost reach where I am now? (binary search on distance)
       let lo = 0, hi = ghostRun.length - 1;
       while (lo < hi) { const m = (lo + hi) >> 1; if (ghostRun[m][5] < player.s) lo = m + 1; else hi = m; }
       if (ghostRun[lo][5] >= player.s) delta = raceTime - ghostRun[lo][0];
     }
   }
-  hud.delta.textContent = delta == null ? '' : `${delta < 0 ? '\u2212' : '+'}${Math.abs(delta).toFixed(2)} vs best`;
+  hud.delta.textContent = delta == null ? '' : `${delta < 0 ? '−' : '+'}${Math.abs(delta).toFixed(2)} vs best`;
   hud.delta.className = 'hud ' + (delta == null ? '' : delta < 0 ? 'ahead' : 'behind');
+}
 
-  // camera feel
+// --- camera: speed makes the view wider and shakier --------------------------------
+function updateCamera(dt, boost, revAmt) {
   const v = Math.max(0, player.speed);
   camera.fov = 72 + Math.min(1, v / 62) * 16 + boost * 8;
   camera.updateProjectionMatrix();
   shake = Math.max(0, shake - dt * 2.5);
   const tm = performance.now() / 1000;
-  const amp = revAmt * 0.006 + (audio.limiter ? 0.004 : 0) + (v / 62) * 0.006 + Math.max(0, v - 48) / 14 * 0.012 + boost * 0.01 + (player.offroad ? 0.025 * Math.min(1, v / 15) : 0) + shake * 0.06;
+  // shake amount: revving, top speed, nitro, off-road bumps and crashes all add some
+  const amp = revAmt * 0.006 + (audio.limiter ? 0.004 : 0) + (v / 62) * 0.006 + Math.max(0, v - 48) / 14 * 0.012
+    + boost * 0.01 + (player.offroad ? 0.025 * Math.min(1, v / 15) : 0) + shake * 0.06;
   fx.update(dt, Math.min(1, Math.max(0, (v - 42) / 20) * 0.8 + boost * 0.5));
   const sx = Math.sin(tm * 37) * amp, sy = Math.sin(tm * 43 + 1) * amp;
   const spinning = won && state === 'finished';
   const inCockpit = view === 'cockpit' && !lookBack && !spinning;
-  cockpit.group.visible = inCockpit; body.visible = !inCockpit;
-  chaseYaw += wrap(player.heading - chaseYaw) * Math.min(1, dt * 5);
+  cockpit.group.visible = inCockpit;
+  body.visible = !inCockpit;
+  chaseYaw += wrap(player.heading - chaseYaw) * Math.min(1, dt * 5); // chase camera swings round smoothly
+  // (camera positions are relative to the car, because the camera is attached to it)
   if (spinning) { // victory: camera circles the car
-    spin += dt * 0.7;
-    camera.position.set(Math.sin(spin) * 7, 2.6, Math.cos(spin) * 7);
+    victorySpin += dt * 0.7;
+    camera.position.set(Math.sin(victorySpin) * 7, 2.6, Math.cos(victorySpin) * 7);
     player.group.updateMatrixWorld();
     camera.lookAt(player.group.localToWorld(tmpV.set(0, 0.9, 0)));
   } else if (lookBack) { // roof camera looking backwards
@@ -603,31 +748,33 @@ function update(dt) {
     camera.position.set(-d * Math.sin(off) + sx * 3, 2.4 + sy * 3, -d * Math.cos(off));
     player.group.updateMatrixWorld();
     camera.lookAt(player.group.localToWorld(tmpV.set(0, 1.1, 4)));
-  } else {
-    camera.position.set(CAM.x + sx, CAM.y + sy, CAM.z);
+  } else { // cockpit
+    camera.position.set(COCKPIT_CAM.x + sx, COCKPIT_CAM.y + sy, COCKPIT_CAM.z);
     camera.rotation.set(Math.sin(tm * 29) * amp * 0.5 - 0.01, Math.PI, player.steer * 0.025 * Math.min(1, v / 20));
   }
   hud.rear.style.opacity = lookBack ? 1 : 0;
+  // steering wheel and speedometer needle inside the cockpit
   cockpit.wheel.rotation.z = -player.steer * 1.9;
   cockpit.needle.rotation.z = 0.75 * Math.PI - (state === 'countdown' ? revAmt * 0.9 : Math.min(1, (v * 3.6) / 260)) * 1.5 * Math.PI;
+}
 
-  audio.update(player, state === 'countdown' ? !!keys.up : !!inp.up, ais, dt, people.cheer || 0, racing ? slips[0] : 0);
-  for (const a of ais) bubbles[a.name].update(a.mesh, camera);
-  hud.nitro.innerHTML = `NITRO <b>${'<i class="on"></i>'.repeat(nitro)}${'<i></i>'.repeat(3 - nitro)}</b><span class="dc"><i style="width:${Math.round(driftCharge * 100)}%"></i></span>`;
+// --- HUD text ---------------------------------------------------------------------
+function updateHud(slips, racing, boost) {
+  hud.nitro.innerHTML = `NITRO <b>${'<i class="on"></i>'.repeat(nitro)}${'<i></i>'.repeat(MAX_NITRO - nitro)}</b><span class="dc"><i style="width:${Math.round(driftCharge * 100)}%"></i></span>`;
   hud.nitro.classList.toggle('firing', boost > 0);
 
-  // HUD
+  // race position: finished racers first (by time), then whoever is furthest along
   const key = (r) => (r.finished ? 1e7 - r.time : r.s);
   const order = [...racers].sort((a, b) => key(b) - key(a));
   const place = order.indexOf(player) + 1;
   hud.pos.innerHTML = `${ord(place)}<small> / 3</small>`;
   const legendKey = order.map((r) => r.name).join();
-  if (legendKey !== lastLegend) { // names reorder by race position
+  if (legendKey !== lastLegend) { // only rebuild the name list when the order changes
     lastLegend = legendKey;
     $('legend').innerHTML = order.map((r, i) => `<span style="color:${r.color}">${i + 1}. ${r.name}</span>`).join('');
   }
   hud.time.textContent = fmt(raceTime);
-  hud.speed.innerHTML = `${Math.round(Math.abs(player.speed) * 3.6)}<small>KM/H</small>`;
+  hud.speed.innerHTML = `${Math.round(Math.abs(player.speed) * 3.6)}<small>KM/H</small>`; // m/s -> km/h
   hud.slip.style.opacity = slips[0] > 0.05 && racing ? 1 : 0;
   const len = track.finishS - track.startS;
   racers.forEach((r, i) => { dots[i].style.left = `${Math.max(0, Math.min(100, ((r.s - track.startS) / len) * 100))}%`; });
@@ -639,9 +786,11 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// ---------- settings (persisted)
+// =============================================================================
+// 8. SETTINGS (saved in the browser so they're remembered next time)
+// =============================================================================
 const settings = { volume: '0.7', camera: 'cockpit', quality: 'high' };
-try { Object.assign(settings, JSON.parse(localStorage.getItem('mp-settings') || '{}')); } catch (e) { /* defaults */ }
+try { Object.assign(settings, JSON.parse(localStorage.getItem('mp-settings') || '{}')); } catch (e) { /* use defaults */ }
 function applySettings() {
   if (audio.master) audio.master.gain.value = 0.55 * (+settings.volume / 0.7);
   renderer.setPixelRatio(Math.min(devicePixelRatio, settings.quality === 'low' ? 0.85 : isTouch ? 1.25 : 1.5));
@@ -649,17 +798,16 @@ function applySettings() {
 }
 applySettings();
 
-// ---------- menu camera: orbit the parked car, garage turntable, track fly-over
+// =============================================================================
+// 9. MENU CAMERA: orbit the parked car, garage turntable, track fly-over
+// =============================================================================
 function menuCam(dt) {
   menuT += dt;
   const portrait = innerHeight > innerWidth * 1.05;
   cockpit.group.visible = false; body.visible = true; flames.visible = false; ghostMesh.visible = false;
-  const mpos = motes.geometry.attributes.position;
-  for (let i = 0; i < mpos.count; i++) { let y = mpos.getY(i) + dt * 0.35; if (y > 12) y = -4; mpos.setY(i, y); }
-  mpos.needsUpdate = true;
-  motes.position.set(player.x, player.y, player.z);
+  updateMotes(motes, dt, player);
   popT = Math.max(0, popT - dt);
-  body.scale.setScalar(1 - Math.sin(Math.min(1, popT / 0.28) * Math.PI) * 0.12);
+  body.scale.setScalar(1 - Math.sin(Math.min(1, popT / 0.28) * Math.PI) * 0.12); // little "pop" when you change car
   player.group.updateMatrixWorld();
   let fov;
   if (menuMode === 'track') { // cinematic fly-over along the real track
@@ -673,10 +821,12 @@ function menuCam(dt) {
     fov = portrait ? 75 : 58;
   } else {
     const garage = menuMode === 'garage';
-    if (garage) { spinV *= Math.exp(-dt * 4); garRot += dt * (0.45 + spinV); body.rotation.y = garRot; }
-    else { orbitA += dt * 0.09; body.rotation.y += wrap(0 - body.rotation.y) * Math.min(1, dt * 3); garRot = body.rotation.y; }
+    if (garage) { spinV *= Math.exp(-dt * 4); garRot += dt * (0.45 + spinV); body.rotation.y = garRot; } // turntable
+    else { orbitA += dt * 0.09; body.rotation.y += wrap(0 - body.rotation.y) * Math.min(1, dt * 3); garRot = body.rotation.y; } // slow orbit
     const short = !portrait && innerHeight < 540; // landscape phones: lift the car above the info panel
-    const a = garage ? 0.85 : orbitA, R = garage ? (portrait ? 9.5 : short ? 8 : 6.6) : (portrait ? 11 : 8.2), h = garage ? 1.5 : 2.3;
+    const a = garage ? 0.85 : orbitA;
+    const R = garage ? (portrait ? 9.5 : short ? 8 : 6.6) : (portrait ? 11 : 8.2);
+    const h = garage ? 1.5 : 2.3;
     camera.position.set(Math.sin(a) * R, h + Math.sin(menuT * 0.35) * 0.12, Math.cos(a) * R);
     tmpL.set(0, garage ? (portrait ? -0.9 : short ? -0.9 : 0.15) : (portrait ? -1.9 : 0.8), 0);
     if (!garage && !portrait) { // frame the car to the right of the menu
@@ -686,26 +836,30 @@ function menuCam(dt) {
     camera.lookAt(player.group.localToWorld(tmpL));
     fov = garage ? (portrait ? 58 : 44) : (portrait ? 62 : 50);
   }
-  camera.fov += (fov - camera.fov) * Math.min(1, dt * 4);
+  camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); // ease towards the target zoom
   camera.updateProjectionMatrix();
 }
 
+// =============================================================================
+// 10. START-UP: load the last track you played and connect the menus
+// =============================================================================
 let savedMap = 'mountain';
 try { savedMap = localStorage.getItem('mp-map') || 'mountain'; } catch (e) { /* default */ }
 buildWorld(THEMES[savedMap] ? savedMap : 'mountain');
 menuPark();
 camera.fov = 50;
 
-const TRACKS = [
-  { id: 'mountain', title: 'Mountain High', accent: '#ff8a5a', desc: 'A sunset descent through the pines, with cliff-edge hairpins, a narrow bridge and a broken one for the brave.' },
-  { id: 'beach', title: "Pirate's Pass", accent: '#ffd56a', desc: 'A sun-soaked coastal run past the pirate bay, with sandy shortcuts and a narrow track through the palms.' },
-  { id: 'city', title: 'Midnight Drifters', accent: '#2ef2ff', desc: 'Neon streets after dark: a tight back alley, traffic barriers and a bus jump if you dare.' },
-  { id: 'construction', title: 'Construction Site', accent: '#ffc21a', desc: 'Dust, cranes and cones, with a giant jump off a steel causeway that only the fastest clear.' },
-  { id: 'atlantis', title: 'Atlantis', accent: '#3ad8e8', desc: 'Race the sunken city through coral, kelp and ruined temples. Jumps float a little longer down here.' },
-]
+// Estimate a car's stats for the garage screen (top speed, 0-100 km/h time...).
+function carStats(id) {
+  const st = SKINS.find((k) => k.id === id).stats;
+  let v = 0, t = 0;
+  while (v < 27.78) { v += (17 * (1 - v / st.top) + 2.5) * st.accel * 0.005; t += 0.005; } // 27.78 m/s = 100 km/h
+  return { top: Math.round(st.top * 3.6), nitroTop: Math.round(st.top * (1 + 0.2 * st.boost) * 3.6), zeroTo100: t, handling: st.handling, grip: st.grip };
+}
+
+// menu.js only handles buttons and screens. These functions let it control the game.
 const menu = initMenu({
-  isTouch, audio, fmt, skins: SKINS, tracks: TRACKS,
-  carStats: (id) => { const st = SKINS.find((k) => k.id === id).stats; let v = 0, t = 0; while (v < 27.78) { v += (17 * (1 - v / st.top) + 2.5) * st.accel * 0.005; t += 0.005; } return { top: Math.round(st.top * 3.6), nitroTop: Math.round(st.top * (1 + 0.2 * st.boost) * 3.6), zeroTo100: t, handling: st.handling, grip: st.grip }; },
+  isTouch, audio, fmt, skins: SKINS, tracks: TRACK_LIST, carStats,
   getSkin: () => skinId,
   lockLabel: (id) => questLabel(id),
   previewSkin(id, dir = 0) { applySkin(id); if (menuMode === 'garage') { body.rotation.y = garRot; spinV = dir * 5; popT = 0.28; } },
@@ -716,7 +870,7 @@ const menu = initMenu({
     try { localStorage.setItem('mp-map', mapId); } catch (e) { /* ignore */ }
     fadeThrough(() => { menu.close(); body.scale.setScalar(1); body.rotation.y = 0; view = settings.camera; camera.fov = 72; reset(); });
   },
-  records: () => TRACKS.map((t) => { const b = bestTime(t.id); return { id: t.id, title: t.title, best: b, medal: medalFor(t.id, b), targets: MEDAL_TIMES[t.id], won: hasWon(t.id) }; }),
+  records: () => TRACK_LIST.map((t) => { const b = bestTime(t.id); return { id: t.id, title: t.title, best: b, medal: medalFor(t.id, b), targets: MEDAL_TIMES[t.id], won: hasWon(t.id) }; }),
   settings: {
     get: (k) => (k === 'music' ? (music.enabled ? 'on' : 'off') : settings[k]),
     set(k, v) {
@@ -729,7 +883,11 @@ const menu = initMenu({
   setMode(m) { if (m === 'garage' && menuMode !== 'garage') garRot = body.rotation.y; menuMode = m; },
   onStart() { audio.init(); applySettings(); music.play(mapId); music.level(0.55); },
 });
-frame();
-// test hook: advance simulation deterministically
+
+frame(); // start the game loop!
+
+// Test hooks (for automated testing, not used by the game itself):
+//   window.__g          gives { player, track, ais }
+//   window.__sim(n, k)  runs n frames with keys k held, e.g. __sim(60, { up: true })
 Object.defineProperty(window, '__g', { get: () => ({ player, track, ais }) });
 window.__sim = (n, k = {}) => { Object.assign(keys, k); for (let i = 0; i < n; i++) update(1 / 60); return { state, s: player.s, lat: player.lat, v: player.speed * 3.6, ai: ais.map((a) => [a.s, a.lat, a.speed * 3.6]), t: raceTime }; };

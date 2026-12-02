@@ -1,3 +1,15 @@
+// =============================================================================
+// people.js: the crowds and the flag wavers
+// =============================================================================
+// buildPeople(scene, track, theme) places:
+//   - spectators in groups at the start, the finish and the sharpest
+//     corners. They bounce, and cheer harder when you drive past.
+//   - two flag wavers on the start line who wave chequered flags during
+//     the countdown, then step back behind the barrier when the race starts.
+//
+// Its update() also reports `cheer` (0..1): how close you are to a crowd.
+// audio.js uses that to make the crowd noise louder.
+// =============================================================================
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { HW, RAIL, makeRng, canvasTex } from './track.js';
