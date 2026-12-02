@@ -1,4 +1,31 @@
-// Per-map settings: track shape, terrain profile, colours, lighting and decor style.
+// =============================================================================
+// themes.js: the settings that make each track look and feel different
+// =============================================================================
+// The game has ONE road-building recipe (track.js) and ONE scenery builder
+// (scenery.js). What makes Mountain High different from Atlantis is the
+// settings object for that track in THEMES below. Each theme says:
+//
+//   seed       a number that the random generator starts from. Same seed =
+//              same road every time. Change it to get a brand-new layout!
+//   turn       how often / how sharply the road bends
+//   elev       a function giving the road's height (hills and dips)
+//   fog, sky, hemi, sun     colours and lighting
+//   road, rail colours of the tarmac, lines and guardrails
+//   profile    the shape of the ground to the left/right of the road
+//              (side < 0 is left, side > 0 is right; "off" = distance from
+//              the road edge, "h" = height at that distance)
+//   colors     ground colours for those same strips
+//   shortcuts  which kinds of shortcut this track gets (see track.js)
+//   decor      which decoration function in scenery.js to use
+//   crowd      shirt colours for the spectators
+//   gravity    (Atlantis only) lower gravity so jumps float longer
+//
+// TRACK_LIST (at the bottom) is the short version shown on the track-select
+// menu: display name, accent colour and description.
+// =============================================================================
+
+// Smooth wobbly "noise": three sine waves added together. Used to make the
+// hillsides lumpy instead of perfectly flat.
 const nz = (s, k) => Math.sin(s * 0.013 + k) * 0.5 + Math.sin(s * 0.037 + 1.3 + k) * 0.3 + Math.sin(s * 0.091 + 4.1 + k) * 0.2;
 
 export const THEMES = {
@@ -94,3 +121,12 @@ export const THEMES = {
     crowd: ['#ffd27a', '#3ad8e8', '#ff8ad0', '#ffffff', '#7a5cff', '#3ad17a'], accent: '#3ad8e8',
   },
 };
+
+// Shown on the track-select screen, in this order.
+export const TRACK_LIST = [
+  { id: 'mountain', title: 'Mountain High', accent: '#ff8a5a', desc: 'A sunset descent through the pines, with cliff-edge hairpins, a narrow bridge and a broken one for the brave.' },
+  { id: 'beach', title: "Pirate's Pass", accent: '#ffd56a', desc: 'A sun-soaked coastal run past the pirate bay, with sandy shortcuts and a narrow track through the palms.' },
+  { id: 'city', title: 'Midnight Drifters', accent: '#2ef2ff', desc: 'Neon streets after dark: a tight back alley, traffic barriers and a bus jump if you dare.' },
+  { id: 'construction', title: 'Construction Site', accent: '#ffc21a', desc: 'Dust, cranes and cones, with a giant jump off a steel causeway that only the fastest clear.' },
+  { id: 'atlantis', title: 'Atlantis', accent: '#3ad8e8', desc: 'Race the sunken city through coral, kelp and ruined temples. Jumps float a little longer down here.' },
+];

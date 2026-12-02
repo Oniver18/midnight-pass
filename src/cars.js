@@ -1,3 +1,21 @@
+// =============================================================================
+// cars.js: car models and how cars drive
+// =============================================================================
+//   makeCarMesh(colour)  builds a simple low-poly car out of boxes and
+//                        cylinders (used for the rivals and the ghost).
+//   makeCockpit(colour)  the inside view: dashboard, steering wheel and
+//                        speedometer needle that you see when driving.
+//   Player               YOUR car's physics. Every frame update() reads the
+//                        keys and works out speed, steering, drifting, grip,
+//                        jumps and landings, barriers and shortcuts. Each car
+//                        in skins.js has `stats` (top speed, accel, handling,
+//                        grip, boost) that change how it drives.
+//   AICar                a rival. It pre-computes the safe speed for every
+//                        part of the track (slower in sharp bends), then
+//                        follows that, picks lanes and tries to overtake.
+//
+// Speeds are in metres per second (multiply by 3.6 to get km/h).
+// =============================================================================
 import * as THREE from 'three';
 import { HW, RAIL, wrap } from './track.js';
 

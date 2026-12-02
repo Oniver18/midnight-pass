@@ -1,4 +1,15 @@
-// Original procedural soundtrack: one looping track per map, synthesised live with WebAudio.
+// =============================================================================
+// music.js: the soundtrack
+// =============================================================================
+// Like audio.js, the music is generated live, not played from files.
+//
+//   makeInstruments  simple synth instruments: kick, snare, hi-hat, bass,
+//                    lead, pads... each call plays one note at a given time
+//   SONGS            one original song per track, written as patterns of
+//                    notes (numbers are MIDI notes: 60 = middle C)
+//   Music            plays the current track's song on a loop, schedules
+//                    notes slightly ahead of time, and fades in/out
+// =============================================================================
 const mtof = (m) => 440 * 2 ** ((m - 69) / 12);
 
 // ---------- instruments (each call schedules one note at time t)

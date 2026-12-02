@@ -1,3 +1,16 @@
+// =============================================================================
+// skins.js: all the cars you can drive
+// =============================================================================
+// SKINS is the list of player cars. Each entry has:
+//   id, name, color     what it's called and its main colour
+//   stats               how it drives (read by the Player class in cars.js):
+//                         top = top speed, accel, handling, grip, boost
+//   build()             makes the 3D model out of simple shapes
+//
+// Most cars are unlocked by quests (see QUESTS in progress.js).
+// Want to add your own car? Copy one of the build functions below, give it
+// a new id, add it to SKINS, and (optionally) a quest in progress.js.
+// =============================================================================
 import * as THREE from 'three';
 import { extrudeProfile, makeCarMesh } from './cars.js';
 

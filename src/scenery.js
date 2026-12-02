@@ -1,3 +1,20 @@
+// =============================================================================
+// scenery.js: sky, lighting and decorations
+// =============================================================================
+// buildScenery(scene, track, theme) adds everything that isn't the road:
+// fog, a sky dome with a sun or moon, lights, and lots of decorations.
+//
+// Each track has its own decoration function, chosen by theme.decor:
+//   mountainDecor      pine trees and rocky peaks
+//   beachDecor         palm trees, sea, a pirate ship
+//   cityDecor          neon-lit buildings
+//   constructionDecor  cranes, girders, dirt piles
+//   atlantisDecor      coral, kelp, ruined temples
+//
+// To draw thousands of trees without slowing down, it uses "instancing":
+// one shape is drawn many times in one go (see the instance() helper).
+// It returns an update(t) function that animates things like waves.
+// =============================================================================
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RAIL, makeRng, canvasTex } from './track.js';

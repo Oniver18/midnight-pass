@@ -1,17 +1,47 @@
+// =============================================================================
+// track.js: builds the road itself
+// =============================================================================
+// This is where a track is born. buildTrack(scene, theme) does it in steps:
+//
+//   1. CENTRE LINE: pick ~50 random points that wind left/right and up/down
+//      (using the theme's seed, so the same track appears every time), then
+//      draw a smooth curve through them.
+//   2. SAMPLE it every ~2 m. For each sample we store:
+//        P = position, H = heading (which way the road points),
+//        R = "right" direction, K = curvature (how sharp the bend is).
+//   3. ROAD SURFACE: a long strip of triangles following the curve.
+//   4. TERRAIN: strips of ground either side (cliffs, beach, pavement...).
+//   5. SHORTCUTS: alternate paths across the inside of big bends. Kinds:
+//        sand, narrow, alley, bus (jump over a wrecked bus),
+//        gap (jump a broken bridge), narrowBridge, mega (giant jump).
+//   6. GUARDRAILS and the START / FINISH gantries.
+//
+// It returns a `track` object full of helper functions the rest of the game
+// uses, e.g. pointAt(s, lat) for "where is this spot on the road?" and
+// groundY(s, lat) for "how high is the ground here?".
+//
+// Also exports small helpers used by other files: HW (half the road width),
+// RAIL (where the guardrails are), makeRng (repeatable random numbers),
+// wrap (keep an angle between -PI and PI) and canvasTex (draw a texture).
+// =============================================================================
 import * as THREE from 'three';
 
 export const HW = 6;            // road half width
 export const RAIL = HW + 1.4;   // guardrail lateral offset
 
+// A repeatable random number generator: the same seed always gives the same
+// sequence, so a track looks identical every time you play it.
 export function makeRng(seed) {
   let s = seed;
   return () => (s = (s * 16807) % 2147483647) / 2147483647;
 }
 
+// Keep an angle between -PI and PI (so turning "350 degrees" becomes "-10 degrees").
 export const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 const noise1 = (x) => Math.sin(x * 0.013) * 0.5 + Math.sin(x * 0.037 + 1.3) * 0.3 + Math.sin(x * 0.091 + 4.1) * 0.2;
 
+// Draw a picture on a hidden canvas and turn it into a texture for 3D objects.
 export function canvasTex(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;

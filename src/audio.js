@@ -1,4 +1,17 @@
-// Procedural WebAudio: V8-style engines, tire squeal, wind, impacts, jingles.
+// =============================================================================
+// audio.js: all the sound effects
+// =============================================================================
+// There are NO sound files in this game. Every sound is made from scratch
+// with the browser's Web Audio API, by mixing simple waves and noise:
+//
+//   engines       a V8-like wave played faster as revs rise, with gear
+//                 changes; the rivals have their own engines too
+//   tyre squeal, wind, crowd cheering
+//   one-shots     beeps, crashes, whooshes, chimes, the victory fanfare
+//
+// GameAudio.init() must be called after a click or key press, because
+// browsers don't allow sound to start on its own.
+// =============================================================================
 const GEARS = [13, 22, 31, 40, 50, 65];
 
 function saturator(ctx, amount) {

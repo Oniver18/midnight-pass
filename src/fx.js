@@ -1,3 +1,15 @@
+// =============================================================================
+// fx.js: visual effects
+// =============================================================================
+//   createFx    sparks (from crashes and scraping barriers) and white speed
+//               lines that rush past at high speed / while using nitro
+//   makeFlames  blue exhaust flames shown while nitro is firing
+//   confetti    a burst of confetti over the screen when you win
+//   makeBubble  the speech bubbles that float above the rival cars
+//
+// Particles are many tiny points stored in one big list of numbers
+// (a Float32Array), which is much faster than making an object for each.
+// =============================================================================
 import * as THREE from 'three';
 
 // Sparks (world-space particles), speed lines (camera-space streaks), nitro flames.

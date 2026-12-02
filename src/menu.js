@@ -1,5 +1,14 @@
-// Front-end menus: intro reveal, main menu, garage, track select, records, settings, how to play.
-// Owns only DOM + menu flow; the 3D background/camera is driven by main.js through api.setMode().
+// =============================================================================
+// menu.js: the menu screens
+// =============================================================================
+// Handles the intro, main menu, garage (pick a car), track select, records,
+// settings and how-to-play screens. It only deals with the HTML buttons and
+// text (the screens are written in index.html).
+//
+// It doesn't touch the 3D world directly. Instead main.js passes in an `api`
+// object with functions like api.startRace() and api.previewSkin(id), and
+// the menu calls those. Keeping them separate means each file stays simpler.
+// =============================================================================
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 

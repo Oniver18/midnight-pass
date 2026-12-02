@@ -1,4 +1,17 @@
 <!doctype html>
+<!--
+  index.html: the page the browser opens.
+
+  It holds three things:
+    1. <style>   all the CSS: how the HUD, buttons and menus look
+    2. <body>    the HTML for the HUD, touch buttons, menus, pause and
+                 results panels. They're all on the page at once; CSS
+                 classes like "hidden" decide which ones you can see.
+    3. <script>  loads src/main.js, which starts the game. The 3D view is
+                 a <canvas> that main.js adds to the page.
+
+  JavaScript finds elements by their id, e.g. document.getElementById('speed').
+-->
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -8,6 +21,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Saira:ital,wght@0,500;0,600;0,700;1,700;1,800;1,900&display=swap" rel="stylesheet" />
 <style>
+  /* ---- basics */
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: #1a0f24; font-family: "Saira", "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; overscroll-behavior: none; }
   .panel { touch-action: pan-y; }
@@ -320,6 +334,7 @@
 </style>
 </head>
 <body class="in-menu">
+  <!-- ===== race HUD (filled in every frame by updateHud() in main.js) ===== -->
   <div id="pos" class="hud">-<small> / 3</small></div>
   <div id="time" class="hud">0:00.00</div>
   <div id="delta" class="hud"></div>
@@ -333,6 +348,7 @@
   <div id="rear" class="hud">REAR VIEW</div>
   <div id="rev" class="hud"><span>LAUNCH</span><div class="track"><i class="zone"></i><i id="revFill"></i></div></div>
 
+  <!-- ===== touch controls: only shown on phones / tablets ===== -->
   <div id="touch">
     <div class="tgroup tleft">
       <button data-k="left" aria-label="Steer left">◀</button>
@@ -411,12 +427,14 @@
     <div class="hint" id="menuHint"></div>
   </div>
 
+  <!-- ===== intro screen ("press any key") ===== -->
   <div id="intro">
     <div class="logo big"><span class="lg1">MIDNIGHT</span><span class="lg2">PASS</span><i class="streak"></i></div>
     <div class="tagline">ARCADE NIGHT RACING</div>
     <div class="press" id="pressKey">PRESS ANY KEY</div>
   </div>
 
+  <!-- ===== pause panel ===== -->
   <div id="pause" class="panel hidden">
     <h1>PAUSED</h1>
     <button id="resumeBtn">RESUME</button>
@@ -425,6 +443,7 @@
     <button id="musicBtn" class="alt">MUSIC: ON</button>
   </div>
 
+  <!-- ===== results panel (filled in by showResults() in main.js) ===== -->
   <div id="results" class="panel hidden">
     <h1 id="resTitle">FINISHED</h1>
     <div id="resExtra"></div>
